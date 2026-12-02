@@ -1,9 +1,16 @@
 "use client";
 
 import * as React from "react";
+import { io } from "socket.io-client";
 import { CalendarDays, Heart, MapPin } from "lucide-react";
 
-import type { AiMessageDTO, WeddingSnapshot } from "@/lib/types";
+import type {
+  AiMessageDTO,
+  RealtimeInvitationEvent,
+  RealtimeRsvpEvent,
+  WeddingSnapshot,
+} from "@/lib/types";
+import { RSVP_STATUS_META } from "@/lib/rsvp";
 import { useToast } from "@/hooks/use-toast";
 import { AeBadge } from "@/components/ae/ae-badge";
 import { ChatPanel } from "@/components/dashboard/chat-panel";
@@ -95,6 +102,74 @@ export function WorkspaceClient({ initial, initialMessages }: WorkspaceProps) {
   const handleGuestsChange = React.useCallback((guests: WeddingSnapshot["guests"]) => {
     setSnapshot((prev) => ({ ...prev, guests }));
   }, []);
+
+  /* ---------------- Temps réel (RSVP / invitation) --------------- */
+
+  // Socket.IO : le workspace rejoint le salon du mariage et reçoit les
+  // réponses RSVP du portail invité ainsi que les invitations régénérées
+  // (par exemple depuis un autre onglet). Les toasts passent par une ref
+  // pour garder l'effet stable (un seul socket par mariage).
+  const toastRef = React.useRef(toast);
+  React.useEffect(() => {
+    toastRef.current = toast;
+  }, [toast]);
+
+  React.useEffect(() => {
+    const socketInstance = io("/?XTransformPort=3003", {
+      transports: ["websocket", "polling"],
+      reconnection: true,
+      reconnectionAttempts: 5,
+      reconnectionDelay: 1000,
+      timeout: 10000,
+    });
+
+    socketInstance.on("connect", () => {
+      socketInstance.emit("join:wedding", { weddingId: wedding.id });
+    });
+
+    socketInstance.on("rsvp:update", (event: RealtimeRsvpEvent) => {
+      const guest = event?.guest;
+      if (!guest?.id) return;
+
+      setSnapshot((prev) => {
+        const exists = prev.guests.some((g) => g.id === guest.id);
+        if (!exists) return prev;
+        return {
+          ...prev,
+          // Le payload diffusé ne contient pas guestToken/emailSentAt :
+          // on les conserve depuis la ligne existante.
+          guests: prev.guests.map((g) =>
+            g.id === guest.id ? { ...g, ...guest, guestToken: g.guestToken, emailSentAt: g.emailSentAt } : g
+          ),
+        };
+      });
+
+      const meta = RSVP_STATUS_META[guest.rsvpStatus as keyof typeof RSVP_STATUS_META];
+      if (meta?.phrase) {
+        toastRef.current({
+          title: "Réponse RSVP",
+          description: `${guest.name} ${meta.phrase}.`,
+        });
+      }
+    });
+
+    socketInstance.on("invitation:update", (event: RealtimeInvitationEvent) => {
+      const invitation = event?.invitation;
+      if (!invitation?.id) return;
+
+      setSnapshot((prev) => {
+        const exists = prev.invitations.some((i) => i.id === invitation.id);
+        const invitations = exists
+          ? prev.invitations.map((i) => (i.id === invitation.id ? invitation : i))
+          : [invitation, ...prev.invitations];
+        return { ...prev, invitations };
+      });
+    });
+
+    return () => {
+      socketInstance.disconnect();
+    };
+  }, [wedding.id]);
 
   /* --------------------- Auto-scroll chat ------------------------ */
 

@@ -1,0 +1,131 @@
+import { NextResponse } from "next/server";
+
+import { db } from "@/lib/db";
+import { apiErrorResponse } from "@/lib/api-helpers";
+import { ApiError } from "@/lib/tenancy";
+import { notifyWeddingRoom } from "@/lib/realtime-notify";
+import { rateLimit, clientKey } from "@/lib/rate-limit";
+import { rsvpUpdateSchema } from "@/lib/validators";
+import type { PortalResponse } from "@/lib/types";
+
+/**
+ * AE WEDDINGS — Portail invité public (sans compte)
+ *
+ * GET  /api/invitation/[slug]/[token]/rsvp
+ *      État courant du couple (mariage, invité) pour l'UI du portail.
+ * POST /api/invitation/[slug]/[token]/rsvp
+ *      Enregistre la réponse RSVP { rsvpStatus, dietaryReqs } et diffuse
+ *      l'événement temps réel au salon du mariage (dashboard live).
+ *
+ * Garde d'accès : le token UUID du Guest est une clé d'accès à part
+ * entière. Toute correspondance infructueuse (slug inconnu, token hors
+ * du mariage) renvoie un 404 générique — aucune fuite d'existence.
+ * Événements diffusés SANS guestToken (identifiant d'accès, jamais relayé).
+ */
+
+type GuestRouteParams = { params: Promise<{ slug: string; token: string }> };
+
+/** Charge le couple (wedding par slug, guest par token appartenant à CE mariage). */
+async function loadPortalContext(slug: string, token: string) {
+  const wedding = await db.wedding.findUnique({ where: { slug } });
+  if (!wedding) {
+    throw new ApiError(404, "Invitation introuvable.");
+  }
+
+  const guest = await db.guest.findUnique({ where: { guestToken: token } });
+  if (!guest || guest.weddingId !== wedding.id) {
+    throw new ApiError(404, "Invitation introuvable.");
+  }
+
+  return { wedding, guest };
+}
+
+export async function GET(
+  _request: Request,
+  { params }: GuestRouteParams
+) {
+  try {
+    const { slug, token } = await params;
+    const { wedding, guest } = await loadPortalContext(slug, token);
+
+    const body: PortalResponse = {
+      wedding: {
+        id: wedding.id,
+        name: wedding.name,
+        slug: wedding.slug,
+        date: wedding.date ? wedding.date.toISOString() : null,
+        location: wedding.location,
+      },
+      guest: {
+        id: guest.id,
+        name: guest.name,
+        rsvpStatus: ["pending", "confirmed", "declined", "maybe"].includes(
+          guest.rsvpStatus
+        )
+          ? (guest.rsvpStatus as PortalResponse["guest"]["rsvpStatus"])
+          : "pending",
+        dietaryReqs: guest.dietaryReqs,
+      },
+    };
+    return NextResponse.json(body);
+  } catch (error) {
+    return apiErrorResponse(error);
+  }
+}
+
+export async function POST(
+  request: Request,
+  { params }: GuestRouteParams
+) {
+  try {
+    const { slug, token } = await params;
+
+    // Endpoint public : protection anti-abus par IP.
+    if (!rateLimit(clientKey(request, "rsvp"), 12, 60_000)) {
+      throw new ApiError(429, "Trop de tentatives. Patientez une minute.");
+    }
+
+    const body: unknown = await request.json().catch(() => null);
+    const parsed = rsvpUpdateSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message ?? "Données invalides." },
+        { status: 400 }
+      );
+    }
+
+    const { wedding, guest } = await loadPortalContext(slug, token);
+
+    const updated = await db.guest.update({
+      where: { id: guest.id },
+      data: {
+        rsvpStatus: parsed.data.rsvpStatus,
+        dietaryReqs: parsed.data.dietaryReqs?.slice(0, 400) || null,
+      },
+    });
+
+    // Temps réel : dashboard + portail invité (payload SANS guestToken).
+    notifyWeddingRoom(wedding.id, "rsvp:update", {
+      guest: {
+        id: updated.id,
+        name: updated.name,
+        email: updated.email,
+        rsvpStatus: updated.rsvpStatus,
+        tableNumber: updated.tableNumber,
+        dietaryReqs: updated.dietaryReqs,
+        createdAt: updated.createdAt.toISOString(),
+      },
+    });
+
+    return NextResponse.json({
+      guest: {
+        id: updated.id,
+        name: updated.name,
+        rsvpStatus: updated.rsvpStatus,
+        dietaryReqs: updated.dietaryReqs,
+      },
+    });
+  } catch (error) {
+    return apiErrorResponse(error);
+  }
+}

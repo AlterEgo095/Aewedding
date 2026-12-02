@@ -168,8 +168,9 @@ async function createInvitation(rawArgs: unknown, ctx: AiToolContext): Promise<A
 
   const title = args.title?.trim().slice(0, 80) || "Invitation principale";
 
-  const [invitation] = await db.$transaction([
-    // La nouvelle version devient l'invitation principale (aperçu live).
+  // La transaction renvoie [résultat updateMany, invitation créée] :
+  // la nouvelle version devient l'invitation principale (aperçu live).
+  const [, invitation] = await db.$transaction([
     db.invitation.updateMany({ where: { weddingId: ctx.weddingId }, data: { isPrimary: false } }),
     db.invitation.create({
       data: {
@@ -185,7 +186,7 @@ async function createInvitation(rawArgs: unknown, ctx: AiToolContext): Promise<A
         isPrimary: true,
       },
     }),
-  ]).then(([, created]) => created);
+  ]);
 
   return {
     ok: true,

@@ -79,6 +79,22 @@ export const chatMessageSchema = z.object({
     .max(2000, "Le message ne peut pas dépasser 2000 caractères."),
 });
 
+/**
+ * Réponse RSVP d'un invité (portail public, sans compte).
+ * Le couple (slug, token) est validé dans la route avant application.
+ */
+export const rsvpUpdateSchema = z.object({
+  rsvpStatus: z.enum(["confirmed", "declined", "maybe"], {
+    message: "Choisissez une réponse valide.",
+  }),
+  dietaryReqs: z
+    .string()
+    .trim()
+    .max(400, "Le message ne peut pas dépasser 400 caractères.")
+    .optional()
+    .nullable(),
+});
+
 export type CreateWeddingInput = z.infer<typeof createWeddingSchema>;
 export type ChatMessageInput = z.infer<typeof chatMessageSchema>;
 

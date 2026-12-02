@@ -18,6 +18,7 @@ import {
 } from "@/lib/ai-tools";
 import { assertWeddingWrite, assertWeddingRead } from "@/lib/tenancy";
 import { clientKey, rateLimit } from "@/lib/rate-limit";
+import { notifyWeddingRoom } from "@/lib/realtime-notify";
 import { chatMessageSchema } from "@/lib/validators";
 import type { WeddingSnapshot } from "@/lib/types";
 
@@ -281,6 +282,21 @@ export async function POST(
       ...(toolMessage ? [toolMessage] : []),
       assistantMessage,
     ].map(toAiMessageDTO);
+
+    /* ---------- 6. Temps réel (portail invité) ------------------------ */
+
+    // Si l'IA a créé/modifié une invitation, on la diffuse aux invités
+    // actuellement en train de consulter leur portail (invitation:update).
+    for (const invitation of snapshot.invitations) {
+      const prev = before.invitations.find((i) => i.id === invitation.id);
+      if (
+        !prev ||
+        prev.updatedAt !== invitation.updatedAt ||
+        prev.htmlContent !== invitation.htmlContent
+      ) {
+        notifyWeddingRoom(weddingId, "invitation:update", { invitation });
+      }
+    }
 
     return NextResponse.json({ messages: newMessages, snapshot });
   } catch (error) {

@@ -109,3 +109,42 @@ export type ChatResponse = {
   /** État à jour du tenant après exécution des outils. */
   snapshot: WeddingSnapshot;
 };
+
+/* ------------------------------------------------------------------ */
+/* Portail invité public (aucune donnée sensible : ni email ni token   */
+/* renvoyés, le token est déjà dans l'URL)                             */
+/* ------------------------------------------------------------------ */
+
+export type PortalWeddingDTO = {
+  /** Identifiant technique (non sensible) — clé du salon temps réel. */
+  id: string;
+  name: string;
+  slug: string;
+  date: string | null;
+  location: string | null;
+};
+
+export type PortalGuestDTO = {
+  /** Identifiant technique (non sensible) — sert à filtrer les événements RT. */
+  id: string;
+  name: string;
+  rsvpStatus: GuestDTO["rsvpStatus"];
+  dietaryReqs: string | null;
+};
+
+export type PortalResponse = {
+  wedding: PortalWeddingDTO;
+  guest: PortalGuestDTO;
+};
+
+/* ------------------------------------------------------------------ */
+/* Événements temps réel (Socket.IO — salon wedding:{id})              */
+/* ------------------------------------------------------------------ */
+
+export type RealtimeRsvpEvent = {
+  guest: GuestDTO;
+};
+
+export type RealtimeInvitationEvent = {
+  invitation: InvitationDTO;
+};

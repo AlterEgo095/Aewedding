@@ -80,12 +80,12 @@ export function GuestsPanel({
   }, [guests]);
 
   async function copyInviteLink(guest: GuestDTO) {
-    const url = `${window.location.origin}/i/${wedding.slug}/${guest.guestToken}`;
+    const url = `${window.location.origin}/invitation/${wedding.slug}/${guest.guestToken}`;
     try {
       await navigator.clipboard.writeText(url);
       toast({
         title: "Lien copié",
-        description: `Lien RSVP personnel de ${guest.name}. (Portail invité activé en Phase 4.)`,
+        description: `Lien d'invitation personnel de ${guest.name}. Envoi par email ou SMS recommandé.`,
       });
     } catch {
       toast({
