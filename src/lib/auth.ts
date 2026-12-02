@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { promisify } from "node:util";
 import { cookies } from "next/headers";
 
 import { db } from "@/lib/db";
@@ -7,9 +8,12 @@ import { db } from "@/lib/db";
  * AE WEDDINGS — Authentification serveur
  *
  * - Mots de passe : scrypt (Node crypto), sel aléatoire 16 octets,
- *   comparaison en temps constant (timingSafeEqual).
+ *   comparaison en temps constant (timingSafeEqual). Version ASYNCHRONE
+ *   (scrypt est coûteux en CPU : bloquer l'event loop dégraderait toutes
+ *   les requêtes en parallèle).
  * - Sessions : stockées en base (table Session, révocables), exposées
- *   au client via un cookie `ae_session` httpOnly + SameSite Lax.
+ *   au client via un cookie `ae_session` httpOnly + SameSite Lax. Les
+ *   sessions expirées sont purgées de manière opportuniste.
  * - Le hash du mot de passe n'est JAMAIS sérialisé vers le client
  *   (voir publicUser()).
  */
@@ -17,6 +21,13 @@ import { db } from "@/lib/db";
 const SESSION_COOKIE = "ae_session";
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 jours
 const SCRYPT_KEYLEN = 64;
+
+/** scrypt promisifié — n'occupe pas l'event loop pendant la dérivation. */
+const scryptAsync = promisify(crypto.scrypt) as (
+  password: string,
+  salt: string,
+  keylen: number
+) => Promise<Buffer>;
 
 /** Shape utilisateur sûr pour le client (sans passwordHash). */
 export type PublicUser = {
@@ -34,21 +45,22 @@ export function publicUser(user: {
 }
 
 /** Hash un mot de passe -> "salt:hash" (hex). */
-export function hashPassword(password: string): string {
+export async function hashPassword(password: string): Promise<string> {
   const salt = crypto.randomBytes(16).toString("hex");
-  const derived = crypto
-    .scryptSync(password, salt, SCRYPT_KEYLEN)
-    .toString("hex");
-  return `${salt}:${derived}`;
+  const derived = await scryptAsync(password, salt, SCRYPT_KEYLEN);
+  return `${salt}:${derived.toString("hex")}`;
 }
 
 /** Vérifie un mot de passe contre un hash "salt:hash" (temps constant). */
-export function verifyPassword(password: string, stored: string): boolean {
+export async function verifyPassword(
+  password: string,
+  stored: string
+): Promise<boolean> {
   const [salt, hash] = stored.split(":");
   if (!salt || !hash) return false;
 
   const expected = Buffer.from(hash, "hex");
-  const candidate = crypto.scryptSync(password, salt, SCRYPT_KEYLEN);
+  const candidate = await scryptAsync(password, salt, SCRYPT_KEYLEN);
 
   return (
     candidate.length === expected.length &&
@@ -58,6 +70,11 @@ export function verifyPassword(password: string, stored: string): boolean {
 
 /** Crée une session en base et pose le cookie httpOnly. */
 export async function createSession(userId: string): Promise<void> {
+  // Purge opportuniste des sessions expirées (table bornée, coût nul).
+  await db.session
+    .deleteMany({ where: { expiresAt: { lt: new Date() } } })
+    .catch(() => undefined);
+
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
   const session = await db.session.create({
     data: { userId, expiresAt },

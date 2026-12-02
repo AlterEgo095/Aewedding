@@ -86,11 +86,10 @@ const FEATURES = [
 ] as const;
 
 const AI_TOOLS = [
-  "createWedding",
-  "generateInvitationDesign",
+  "updateWeddingTheme",
+  "createInvitation",
   "addGuestsBulk",
   "sendEmails",
-  "getWeddingStats",
 ] as const;
 
 const STEPS = [

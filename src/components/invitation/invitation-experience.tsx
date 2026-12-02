@@ -18,7 +18,9 @@ import { RsvpForm } from "@/components/invitation/rsvp-form";
  *      prefers-reduced-motion) ;
  *   2. "révélée"   — invitation complète (iframe isolée) + formulaire RSVP.
  *
- * Temps réel : rejoint le salon `wedding:{id}` du micro-service Socket.IO.
+ * Temps réel : rejoint son salon PERSONNEL `guest:{token}` du micro-service
+ * Socket.IO (le token UUID sert de capacité — aucun événement d'autres
+ * invités ne transite vers ce navigateur) :
  *   - rsvp:update       -> resynchronise le statut (réponse depuis un
  *                          autre onglet/appareil de l'invité) ;
  *   - invitation:update -> l'invitation régénérée par l'IA s'affiche en
@@ -26,7 +28,6 @@ import { RsvpForm } from "@/components/invitation/rsvp-form";
  */
 
 type InvitationExperienceProps = {
-  weddingId: string;
   wedding: PortalWeddingDTO;
   /** Token personnel de l'invité (paramètre d'URL, jamais en base exposée). */
   token: string;
@@ -35,7 +36,6 @@ type InvitationExperienceProps = {
 };
 
 export function InvitationExperience({
-  weddingId,
   wedding,
   token,
   guest: initialGuest,
@@ -62,7 +62,10 @@ export function InvitationExperience({
     });
 
     socketInstance.on("connect", () => {
-      socketInstance.emit("join:wedding", { weddingId });
+      // Salon personnel : le token est la capacité d'accès. Seuls les
+      // événements de CET invité (écho RSVP, invitation mise à jour) y
+      // sont diffusés — aucune donnée d'autres invités ne transite.
+      socketInstance.emit("join:guest", { token });
     });
 
     socketInstance.on(
@@ -89,7 +92,7 @@ export function InvitationExperience({
     return () => {
       socketInstance.disconnect();
     };
-  }, [phase, weddingId, guest.id]);
+  }, [phase, token, guest.id]);
 
   /* --------------------------- Rendu --------------------------- */
 

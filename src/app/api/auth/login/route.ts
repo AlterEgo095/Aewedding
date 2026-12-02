@@ -31,8 +31,9 @@ export async function POST(request: Request) {
     const email = parsed.data.email.toLowerCase().trim();
     const user = await db.user.findUnique({ where: { email } });
 
+    // scrypt asynchrone : ne bloque pas l'event loop pendant la dérivation.
     const ok = user
-      ? verifyPassword(parsed.data.password, user.passwordHash)
+      ? await verifyPassword(parsed.data.password, user.passwordHash)
       : false;
     if (!user || !ok) {
       return NextResponse.json(

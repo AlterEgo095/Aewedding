@@ -109,7 +109,6 @@ export default async function GuestInvitationPage({
 
   return (
     <InvitationExperience
-      weddingId={wedding.id}
       wedding={portalWedding}
       token={token}
       guest={portalGuest}

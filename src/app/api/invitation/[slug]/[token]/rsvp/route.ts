@@ -3,10 +3,10 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { apiErrorResponse } from "@/lib/api-helpers";
 import { ApiError } from "@/lib/tenancy";
-import { notifyWeddingRoom } from "@/lib/realtime-notify";
+import { notifyGuestRoom, notifyWeddingRoom } from "@/lib/realtime-notify";
 import { rateLimit, clientKey } from "@/lib/rate-limit";
 import { rsvpUpdateSchema } from "@/lib/validators";
-import type { PortalResponse } from "@/lib/types";
+import type { PortalResponse, RealtimeRsvpEvent } from "@/lib/types";
 
 /**
  * AE WEDDINGS — Portail invité public (sans compte)
@@ -20,7 +20,12 @@ import type { PortalResponse } from "@/lib/types";
  * Garde d'accès : le token UUID du Guest est une clé d'accès à part
  * entière. Toute correspondance infructueuse (slug inconnu, token hors
  * du mariage) renvoie un 404 générique — aucune fuite d'existence.
- * Événements diffusés SANS guestToken (identifiant d'accès, jamais relayé).
+ *
+ * Confidentialité temps réel : le payload diffusé ne contient NI email,
+ * NI guestToken, NI données d'autres invités. Le dashboard reçoit
+ * l'événement via son salon `wedding:{id}` (fusion par identifiant), et
+ * l'invité reçoit l'écho de sa propre réponse via son salon personnel
+ * `guest:{token}` (synchronisation multi-onglets/appareils).
  */
 
 type GuestRouteParams = { params: Promise<{ slug: string; token: string }> };
@@ -104,18 +109,24 @@ export async function POST(
       },
     });
 
-    // Temps réel : dashboard + portail invité (payload SANS guestToken).
-    notifyWeddingRoom(wedding.id, "rsvp:update", {
+    // Temps réel : payload minimal (jamais d'email ni de token).
+    const event: RealtimeRsvpEvent = {
       guest: {
         id: updated.id,
         name: updated.name,
-        email: updated.email,
-        rsvpStatus: updated.rsvpStatus,
-        tableNumber: updated.tableNumber,
+        rsvpStatus: ["pending", "confirmed", "declined", "maybe"].includes(
+          updated.rsvpStatus
+        )
+          ? (updated.rsvpStatus as RealtimeRsvpEvent["guest"]["rsvpStatus"])
+          : "pending",
         dietaryReqs: updated.dietaryReqs,
-        createdAt: updated.createdAt.toISOString(),
       },
-    });
+    };
+
+    // Dashboard des organisateurs (salon du mariage).
+    notifyWeddingRoom(wedding.id, "rsvp:update", event);
+    // Écho personnel : autres onglets/appareils de CET invité uniquement.
+    notifyGuestRoom(token, "rsvp:update", event);
 
     return NextResponse.json({
       guest: {

@@ -136,10 +136,17 @@ export function WorkspaceClient({ initial, initialMessages }: WorkspaceProps) {
         if (!exists) return prev;
         return {
           ...prev,
-          // Le payload diffusé ne contient pas guestToken/emailSentAt :
-          // on les conserve depuis la ligne existante.
+          // Payload minimal (sans email/token) : on conserve les champs
+          // complets de la ligne existante, seuls le statut et le message
+          // alimentaire sont rafraîchis.
           guests: prev.guests.map((g) =>
-            g.id === guest.id ? { ...g, ...guest, guestToken: g.guestToken, emailSentAt: g.emailSentAt } : g
+            g.id === guest.id
+              ? {
+                  ...g,
+                  rsvpStatus: guest.rsvpStatus,
+                  dietaryReqs: guest.dietaryReqs,
+                }
+              : g
           ),
         };
       });

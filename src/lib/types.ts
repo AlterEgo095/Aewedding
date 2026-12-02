@@ -116,7 +116,7 @@ export type ChatResponse = {
 /* ------------------------------------------------------------------ */
 
 export type PortalWeddingDTO = {
-  /** Identifiant technique (non sensible) — clé du salon temps réel. */
+  /** Identifiant technique (usage interne : clés React, pas de salon RT). */
   id: string;
   name: string;
   slug: string;
@@ -138,11 +138,25 @@ export type PortalResponse = {
 };
 
 /* ------------------------------------------------------------------ */
-/* Événements temps réel (Socket.IO — salon wedding:{id})              */
+/* Événements temps réel (Socket.IO)                                   */
+/*                                                                     */
+/* Modèle de salons à capacité :                                       */
+/*   - dashboard -> salon `wedding:{id}` (id jamais public)            */
+/*   - portail   -> salon `guest:{token}` (token = capacité)           */
+/* Payloads MINIMAUX : jamais d'email, de guestToken ni de données     */
+/* d'autres invités dans un événement diffusé.                         */
 /* ------------------------------------------------------------------ */
 
+/** Tranche d'invité diffusée en temps réel (sans email ni token). */
+export type RealtimeGuestPayload = {
+  id: string;
+  name: string;
+  rsvpStatus: GuestDTO["rsvpStatus"];
+  dietaryReqs: string | null;
+};
+
 export type RealtimeRsvpEvent = {
-  guest: GuestDTO;
+  guest: RealtimeGuestPayload;
 };
 
 export type RealtimeInvitationEvent = {

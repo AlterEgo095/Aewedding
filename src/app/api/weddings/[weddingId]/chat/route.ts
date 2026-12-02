@@ -18,7 +18,7 @@ import {
 } from "@/lib/ai-tools";
 import { assertWeddingWrite, assertWeddingRead } from "@/lib/tenancy";
 import { clientKey, rateLimit } from "@/lib/rate-limit";
-import { notifyWeddingRoom } from "@/lib/realtime-notify";
+import { notifyGuestRoom, notifyWeddingRoom } from "@/lib/realtime-notify";
 import { chatMessageSchema } from "@/lib/validators";
 import type { WeddingSnapshot } from "@/lib/types";
 
@@ -283,18 +283,26 @@ export async function POST(
       assistantMessage,
     ].map(toAiMessageDTO);
 
-    /* ---------- 6. Temps réel (portail invité) ------------------------ */
+    /* ---------- 6. Temps réel (dashboard + portails invités) ---------- */
 
-    // Si l'IA a créé/modifié une invitation, on la diffuse aux invités
-    // actuellement en train de consulter leur portail (invitation:update).
-    for (const invitation of snapshot.invitations) {
+    // Si l'IA a créé/modifié une invitation, on la diffuse :
+    //   - au dashboard (salon wedding:{id}) pour l'aperçu live ;
+    //   - à chaque portail invité (salons personnels guest:{token})
+    //     pour le rafraîchissement en direct pendant la consultation.
+    // Le HTML d'invitation est une donnée publique du tenant côté invité.
+    const changedInvitations = snapshot.invitations.filter((invitation) => {
       const prev = before.invitations.find((i) => i.id === invitation.id);
-      if (
+      return (
         !prev ||
         prev.updatedAt !== invitation.updatedAt ||
         prev.htmlContent !== invitation.htmlContent
-      ) {
-        notifyWeddingRoom(weddingId, "invitation:update", { invitation });
+      );
+    });
+
+    for (const invitation of changedInvitations) {
+      notifyWeddingRoom(weddingId, "invitation:update", { invitation });
+      for (const guest of snapshot.guests) {
+        notifyGuestRoom(guest.guestToken, "invitation:update", { invitation });
       }
     }
 

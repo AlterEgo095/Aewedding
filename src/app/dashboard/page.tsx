@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { ArrowRight, CalendarDays, Heart, Mail, MapPin, Sparkles, Users } from "lucide-react";
 
 import { getSessionUser } from "@/lib/auth";
@@ -35,8 +36,13 @@ function formatLongDate(date: string | null): string | null {
 }
 
 export default async function DashboardHomePage() {
+  // Garde d'authentification : le layout redirige déjà, mais layout et page
+  // peuvent être rendus en parallèle — on ne suppose jamais user non-null.
   const user = await getSessionUser();
-  const weddings = (await listAccessibleWeddings(user!.id)).map(toWeddingDTO);
+  if (!user) {
+    redirect("/");
+  }
+  const weddings = (await listAccessibleWeddings(user.id)).map(toWeddingDTO);
 
   const totalGuests = weddings.reduce((sum, w) => sum + (w.guestsCount ?? 0), 0);
   const totalInvitations = weddings.reduce((sum, w) => sum + (w.invitationsCount ?? 0), 0);
@@ -57,7 +63,7 @@ export default async function DashboardHomePage() {
             Espace planner
           </AeBadge>
           <h1 className="font-display text-3xl font-bold leading-tight text-cream sm:text-4xl">
-            Bonjour {user!.name?.split(" ")[0] ?? "à vous"},
+            Bonjour {user.name?.split(" ")[0] ?? "à vous"},
             <span className="text-gradient-gold"> vos mariages</span>
           </h1>
           <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground">

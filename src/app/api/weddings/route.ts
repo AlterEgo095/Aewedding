@@ -29,7 +29,7 @@ export async function GET() {
 }
 
 /** Slug unique avec repli aléatoire en cas de collision (P2002). */
-async function createWeddingWithUniqueSlug(
+async function createWeddingWithMember(
   data: {
     name: string;
     date: Date | null;
@@ -40,8 +40,17 @@ async function createWeddingWithUniqueSlug(
   attempt = 0
 ): Promise<Wedding> {
   try {
-    return await db.wedding.create({
-      data: { ...data, slug: slugify(data.name) },
+    // Transaction atomique : un mariage sans membership serait orphelin
+    // (inaccessible à jamais) — les deux écritures réussissent ou aucune.
+    return await db.$transaction(async (tx) => {
+      const wedding = await tx.wedding.create({
+        data: { ...data, slug: slugify(data.name) },
+      });
+      // Le créateur devient "owner" du tenant — pivot de l'isolation.
+      await tx.weddingMember.create({
+        data: { weddingId: wedding.id, userId: data.ownerId, role: "owner" },
+      });
+      return wedding;
     });
   } catch (error) {
     if (
@@ -49,7 +58,7 @@ async function createWeddingWithUniqueSlug(
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === "P2002"
     ) {
-      return createWeddingWithUniqueSlug(data, attempt + 1);
+      return createWeddingWithMember(data, attempt + 1);
     }
     throw error;
   }
@@ -73,17 +82,12 @@ export async function POST(request: Request) {
     const { name, date, location } = parsed.data;
     const weddingDate = date ? new Date(`${date}T12:00:00.000Z`) : null;
 
-    const wedding = await createWeddingWithUniqueSlug({
+    const wedding = await createWeddingWithMember({
       name: name.trim(),
       date: weddingDate && !Number.isNaN(weddingDate.getTime()) ? weddingDate : null,
       location: location?.trim() || null,
       ownerId: user.id,
       themeConfig: JSON.stringify(DEFAULT_THEME),
-    });
-
-    // Le créateur devient "owner" du tenant — pivot de l'isolation.
-    await db.weddingMember.create({
-      data: { weddingId: wedding.id, userId: user.id, role: "owner" },
     });
 
     return NextResponse.json(

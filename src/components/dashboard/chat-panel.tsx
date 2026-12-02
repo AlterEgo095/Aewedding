@@ -150,7 +150,11 @@ export function ChatPanel({
           }
 
           if (message.role === "tool") {
-            const meta = (message.toolName && TOOL_META[message.toolName]) ?? {
+            // Garde stricte : toolName peut être null (ou une valeur hors
+            // registre) — on retombe sur une puce générique sans crash.
+            const meta = (message.toolName
+              ? TOOL_META[message.toolName]
+              : undefined) ?? {
               label: message.toolName ?? "Outil",
               icon: Sparkles,
             };

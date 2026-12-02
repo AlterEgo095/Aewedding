@@ -5,18 +5,23 @@
  *   - "rsvp:update"        { guest }       -> un invité a répondu (portail RSVP)
  *   - "invitation:update"  { invitation }  -> l'invitation a été régénérée / éditée
  *
- * Modèle de salons : room = "wedding:{weddingId}".
- *   - Les clients (dashboard, portail invité) émettent `join:wedding`.
- *   - Les route handlers Next.js notifient le service via HTTP interne
- *     POST :3004 /notify { room, event, payload } (localhost uniquement,
- *     JAMAIS exposé par la passerelle).
+ * Modèle de salons à capacité (capability-based) :
+ *   - "wedding:{weddingId}" — réservé au dashboard. Le weddingId n'est
+ *     JAMAIS exposé publiquement (pages authentifiées uniquement), donc
+ *     seuls les membres du tenant peuvent rejoindre ce salon.
+ *   - "guest:{guestToken}"  — réservé au portail d'UN invité. Le token
+ *     UUID personnel (présent dans l'URL du portail) sert de capacité :
+ *     un socket ne peut rejoindre que le salon du token qu'il détient.
+ *
+ *   Un socket ne rejoint qu'UN SEUL salon à la fois.
  *
  * NB : le listener Socket.IO utilise path "/" (imposé par Caddy) — il
  * intercepte donc toutes les requêtes de son port. Les notifications
  * serveur passent par un second listener HTTP dédié (:3004).
  *
  * Sécurité : ce service ne fait que relayer des payloads déjà filtrés par
- * les gardes multi-tenant de l'API Next — il n'expose aucune donnée lui-même.
+ * les gardes multi-tenant de l'API Next — aucune donnée transversale n'y
+ * transite (ni email, ni token, ni données d'autres invités).
  */
 
 import { createServer } from "http";
@@ -24,7 +29,8 @@ import { Server } from "socket.io";
 
 const PORT = 3003; // Socket.IO clients (via passerelle XTransformPort)
 const NOTIFY_PORT = 3004; // Notifications internes Next -> service
-const ROOM_RE = /^wedding:[\w:-]{1,64}$/;
+const WEDDING_ROOM_RE = /^wedding:[\w:-]{1,64}$/;
+const GUEST_ROOM_RE = /^guest:[0-9a-fA-F-]{36}$/; // capacité = token UUID
 const ALLOWED_EVENTS = new Set(["rsvp:update", "invitation:update"]);
 
 /* ------------------------------------------------------------------ */
@@ -43,21 +49,33 @@ const io = new Server(httpServer, {
 io.on("connection", (socket) => {
   let currentRoom: string | null = null;
 
+  /** Quitte le salon courant si le socket en change. */
+  const switchRoom = (nextRoom: string) => {
+    if (currentRoom && currentRoom !== nextRoom) socket.leave(currentRoom);
+    currentRoom = nextRoom;
+    socket.join(nextRoom);
+  };
+
+  // Dashboard : le weddingId ne figure que sur des pages authentifiées.
   socket.on("join:wedding", (data: { weddingId?: string }) => {
     const weddingId = typeof data?.weddingId === "string" ? data.weddingId : "";
     if (!/^[\w:-]{1,64}$/.test(weddingId)) {
       socket.emit("join:error", { error: "Identifiant de mariage invalide." });
       return;
     }
-
-    // Un socket = un salon (le portail invité comme le dashboard ne suivent
-    // qu'un seul mariage à la fois).
-    if (currentRoom && currentRoom !== `wedding:${weddingId}`) {
-      socket.leave(currentRoom);
-    }
-    currentRoom = `wedding:${weddingId}`;
-    socket.join(currentRoom);
+    switchRoom(`wedding:${weddingId}`);
     socket.emit("joined:wedding", { weddingId });
+  });
+
+  // Portail invité : le token UUID personnel EST la capacité d'accès.
+  socket.on("join:guest", (data: { token?: string }) => {
+    const token = typeof data?.token === "string" ? data.token : "";
+    if (!/^[0-9a-fA-F-]{36}$/.test(token)) {
+      socket.emit("join:error", { error: "Token d'invitation invalide." });
+      return;
+    }
+    switchRoom(`guest:${token}`);
+    socket.emit("joined:guest", { token });
   });
 
   socket.on("error", (error) => {
@@ -85,7 +103,7 @@ const notifyServer = createServer(async (req, res) => {
       payload?: unknown;
     };
 
-    if (!body.room || !ROOM_RE.test(body.room)) {
+    if (!body.room || (!WEDDING_ROOM_RE.test(body.room) && !GUEST_ROOM_RE.test(body.room))) {
       res.writeHead(400).end("invalid room");
       return;
     }

@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { cn } from "@/lib/utils";
@@ -24,6 +25,7 @@ const NAV_LINKS = [
 export function SiteHeader() {
   const [scrolled, setScrolled] = useState(false);
   const { toast } = useToast();
+  const router = useRouter();
 
   const user = useAuthStore((s) => s.user);
   const status = useAuthStore((s) => s.status);
@@ -121,13 +123,7 @@ export function SiteHeader() {
               </AeButton>
               <AeButton
                 size="sm"
-                onClick={() => {
-                  toast({
-                    title: "Espace mariage",
-                    description:
-                      "Votre tableau de bord complet arrive en Phase 3 (chat IA, invités, RSVP).",
-                  });
-                }}
+                onClick={() => router.push("/dashboard")}
               >
                 Mon espace
               </AeButton>

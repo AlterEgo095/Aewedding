@@ -307,7 +307,7 @@ function RegisterForm() {
         <AeFieldHint id="register-password-hint">
           8 caractères minimum.
         </AeFieldHint>
-        <FieldError id="register-password-hint" message={errors.password} />
+        <FieldError id="register-password-error" message={errors.password} />
       </div>
 
       <AeButton type="submit" size="lg" className="mt-2 w-full" disabled={submitting}>

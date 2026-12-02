@@ -64,9 +64,16 @@ après chaque tour de conversation.
 ### Temps réel
 
 Un micro-service Socket.IO dédié (`mini-services/realtime-service`, port 3003) diffuse les
-événements `rsvp:update` et `invitation:update` aux salons `wedding:{id}` : le dashboard
-réagit en direct quand un invité répond, et le portail invité se rafraîchit si l'invitation
-est modifiée pendant la consultation.
+événements `rsvp:update` et `invitation:update`. Le modèle de salons est **à capacité** :
+
+- `wedding:{id}` — dashboard uniquement. Le `weddingId` n'apparaît jamais sur une page
+  publique, seuls les membres authentifiés peuvent le rejoindre ;
+- `guest:{token}` — portail d'un seul invité. Le token UUID personnel (dans l'URL) est la
+  capacité d'accès : un invité ne reçoit jamais les données d'autres invités.
+
+Les payloads diffusés sont minimaux : ni email, ni `guestToken`, ni données d'autres
+invités. Le dashboard réagit en direct quand un invité répond ; le portail se rafraîchit
+si l'invitation est régénérée pendant la consultation.
 
 ## Stack technique
 
@@ -90,12 +97,13 @@ echo 'DATABASE_URL="file:./db/custom.db"' > .env
 # 3. Schéma de base de données
 bun run db:push
 
-# 4. Développement (Next.js :3000 + realtime :3003)
-bun run dev
-bun run dev --prefix mini-services/realtime-service
+# 4. Développement (deux processus)
+bun run dev                                         # Next.js :3000 (terminal 1)
+cd mini-services/realtime-service && bun run dev    # Socket.IO :3003 (terminal 2)
 
 # 5. Qualité
 bun run lint
+bunx tsc --noEmit
 ```
 
 ## Structure du projet
@@ -118,12 +126,19 @@ mini-services/realtime-service  # Socket.IO — diffusion RSVP / invitation
 
 ## Sécurité
 
-- Mots de passe : scrypt + sel aléatoire, comparaison en temps constant.
-- Sessions en base (révocables) exposées par cookie `httpOnly`, `SameSite=Lax`.
+- Mots de passe : scrypt **asynchrone** (event loop non bloqué) + sel aléatoire,
+  comparaison en temps constant.
+- Sessions en base (révocables, purge des expirées) exposées par cookie `httpOnly`,
+  `SameSite=Lax`.
 - Aucun `passwordHash` ni token sensible n'est sérialisé vers le client.
-- Limitation de débit sur les endpoints publics (RSVP).
+- Limitation de débit sur les endpoints sensibles (auth, chat IA, RSVP public).
+- Isolation multi-tenant : `assertWeddingRead` / `assertWeddingWrite` avant chaque requête
+  Prisma ; création de mariage atomique (transaction) pour éviter les tenants orphelins.
 - Contenu HTML d'invitation généré uniquement par un moteur de gabarit échappé
-  (`src/lib/invitation-template.ts`) — aucune injection utilisateur brute.
+  (`src/lib/invitation-template.ts`) et rendu dans une iframe `sandbox=""` (sans script).
+- Événements temps réel : salons à capacité + payloads minimaux (voir « Temps réel »).
+- Garde de type : `tsc --noEmit` sans erreur et `ignoreBuildErrors: false` — le build
+  échoue sur toute régression de typage.
 
 ## Licence
 

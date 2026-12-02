@@ -48,7 +48,7 @@ export async function POST(request: Request) {
       data: {
         email,
         name,
-        passwordHash: hashPassword(password),
+        passwordHash: await hashPassword(password),
       },
     });
 

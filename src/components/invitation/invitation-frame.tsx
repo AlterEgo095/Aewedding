@@ -31,7 +31,9 @@ export function InvitationFrame({
       <iframe
         title={`Invitation — ${weddingName}`}
         srcDoc={htmlContent}
-        sandbox="allow-same-origin"
+        // Sandbox complet : ni script, ni formulaire, ni navigation — le
+        // document n'est que du rendu statique (styles + polices autorisés).
+        sandbox=""
         loading="lazy"
         className="h-[72vh] min-h-[560px] w-full border-0 bg-transparent"
       />

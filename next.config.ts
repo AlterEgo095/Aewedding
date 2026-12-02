@@ -2,11 +2,12 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
-  /* config options here */
+  // Les erreurs de typage doivent faire échouer le build — jamais ignorées.
   typescript: {
-    ignoreBuildErrors: true,
+    ignoreBuildErrors: false,
   },
-  reactStrictMode: false,
+  // Strict mode : révèle les effets non idempotents en développement.
+  reactStrictMode: true,
   /**
    * AE WEDDINGS — fraîcheur des données du dashboard :
    * les layouts (sidebar = liste des mariages) doivent être re-rendus
