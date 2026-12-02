@@ -65,3 +65,5 @@ server.log
 /.git-credentials
 /.env*
 agent-ctx/
+# User-uploaded wedding media (stored outside public/, served via /api/media)
+/uploads/

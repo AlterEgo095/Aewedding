@@ -8,6 +8,8 @@ import type {
   AiMessageDTO,
   GuestDTO,
   InvitationDTO,
+  MediaDTO,
+  ProgramEventDTO,
   WeddingDTO,
 } from "@/lib/types";
 
@@ -55,6 +57,14 @@ type WeddingRecord = {
   slug: string;
   date: Date | null;
   location: string | null;
+  venueName?: string | null;
+  mapUrl?: string | null;
+  whatsappContact?: string | null;
+  status?: string;
+  suspendedAt?: Date | null;
+  coverMediaId?: string | null;
+  /** Relation incluse optionnellement — permet de remplir coverMediaUrl. */
+  coverMedia?: { url: string } | null;
   themeConfig: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -68,11 +78,71 @@ export function toWeddingDTO(w: WeddingRecord): WeddingDTO {
     slug: w.slug,
     date: w.date ? w.date.toISOString() : null,
     location: w.location,
+    venueName: w.venueName ?? null,
+    mapUrl: w.mapUrl ?? null,
+    whatsappContact: w.whatsappContact ?? null,
+    status: (w.status as WeddingDTO["status"]) ?? "draft",
+    suspendedAt:
+      w.suspendedAt == null ? null : w.suspendedAt.toISOString(),
+    coverMediaId: w.coverMediaId ?? null,
+    coverMediaUrl: w.coverMedia?.url ?? null,
     themeConfig: parseThemeConfig(w.themeConfig),
     createdAt: w.createdAt.toISOString(),
     updatedAt: w.updatedAt.toISOString(),
     guestsCount: w._count?.guests,
     invitationsCount: w._count?.invitations,
+  };
+}
+
+/**
+ * Média -> DTO. `isCover` est calculé par l'appelant (id comparé au
+ * coverMediaId du mariage) pour éviter une requête relationnelle inutile.
+ */
+export function toMediaDTO(
+  m: {
+    id: string;
+    url: string;
+    fileName: string;
+    mimeType: string;
+    fileSize: number | null;
+    width: number | null;
+    height: number | null;
+    sortOrder: number;
+    createdAt: Date;
+  },
+  isCover: boolean
+): MediaDTO {
+  return {
+    id: m.id,
+    url: m.url,
+    fileName: m.fileName,
+    mimeType: m.mimeType,
+    fileSize: m.fileSize,
+    width: m.width,
+    height: m.height,
+    sortOrder: m.sortOrder,
+    isCover,
+    createdAt: m.createdAt.toISOString(),
+  };
+}
+
+export function toProgramEventDTO(e: {
+  id: string;
+  time: string;
+  title: string;
+  description: string | null;
+  sortOrder: number;
+  createdAt: Date;
+  updatedAt: Date;
+}): ProgramEventDTO {
+  return {
+    id: e.id,
+    time: e.time,
+    title: e.title,
+    description: e.description,
+    sortOrder: e.sortOrder,
+    createdAt: e.createdAt.toISOString(),
+    updatedAt: e.updatedAt.toISOString(),
   };
 }
 

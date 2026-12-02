@@ -80,6 +80,89 @@ export const chatMessageSchema = z.object({
 });
 
 /* ------------------------------------------------------------------ */
+/* Espace Gestionnaire — paramètres, programme, publication (Phase 3)   */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Numéro WhatsApp : accepte les formats "manuels" usuels (+243 810 000 000,
+ * 0810 000 000) puis normalise en digits internationaux (wa.me). Le code pays
+ * est requis : 8 à 15 chiffres après nettoyage (recommandation E.164).
+ */
+export const whatsappContactSchema = z
+  .string()
+  .trim()
+  .max(25, "Le numéro ne peut pas dépasser 25 caractères.")
+  .refine((value) => {
+    const digits = value.replace(/[^\d]/g, "");
+    return /^\+?[\d\s().-]{8,25}$/.test(value) && digits.length >= 8 && digits.length <= 15;
+  }, "Numéro invalide : indicatif pays + 8 à 15 chiffres (ex. +243 810 000 000).")
+  .transform((value) => value.replace(/[^\d]/g, ""));
+
+/** Lien de carte (Google Maps ou équivalent) — URL http(s) stricte. */
+export const mapUrlSchema = z
+  .url("Lien de carte invalide (URL complète attendue).")
+  .max(600, "Le lien ne peut pas dépasser 600 caractères.")
+  .refine(
+    (value) => value.startsWith("https://") || value.startsWith("http://"),
+    "Le lien doit commencer par https://"
+  );
+
+/**
+ * Paramètres du mariage (formulaire de l'Espace Gestionnaire).
+ * Les chaînes vides sont normalisées en null (champ effacé) côté route.
+ */
+export const updateWeddingSettingsSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(2, "Le nom du mariage doit contenir au moins 2 caractères.")
+    .max(120, "Le nom ne peut pas dépasser 120 caractères."),
+  date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Date invalide (format attendu : aaaa-mm-jj).")
+    .nullable(),
+  venueName: z
+    .string()
+    .trim()
+    .max(120, "Le nom du lieu ne peut pas dépasser 120 caractères.")
+    .nullable(),
+  location: z
+    .string()
+    .trim()
+    .max(160, "L'adresse ne peut pas dépasser 160 caractères.")
+    .nullable(),
+  mapUrl: mapUrlSchema.nullable(),
+  whatsappContact: whatsappContactSchema.nullable(),
+});
+
+/** Bouton Publier / Dépublier de l'Espace Gestionnaire. */
+export const publishActionSchema = z.object({
+  action: z.enum(["publish", "unpublish"], {
+    message: "Action de publication invalide.",
+  }),
+});
+
+/** Création / édition d'un événement de programme (timeline). */
+export const programEventSchema = z.object({
+  time: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Heure invalide (format attendu : hh:mm)."),
+  title: z
+    .string()
+    .trim()
+    .min(2, "Le titre doit contenir au moins 2 caractères.")
+    .max(100, "Le titre ne peut pas dépasser 100 caractères."),
+  description: z
+    .string()
+    .trim()
+    .max(400, "La description ne peut pas dépasser 400 caractères.")
+    .optional()
+    .nullable(),
+});
+
+export const programEventUpdateSchema = programEventSchema.partial();
+
+/* ------------------------------------------------------------------ */
 /* Super Admin — back-office plateforme                                 */
 /* ------------------------------------------------------------------ */
 
@@ -139,6 +222,9 @@ export type CreateWeddingInput = z.infer<typeof createWeddingSchema>;
 export type ChatMessageInput = z.infer<typeof chatMessageSchema>;
 export type AdminCreateWeddingInput = z.infer<typeof adminCreateWeddingSchema>;
 export type AdminAssignManagerInput = z.infer<typeof adminAssignManagerSchema>;
+export type UpdateWeddingSettingsInput = z.infer<typeof updateWeddingSettingsSchema>;
+export type ProgramEventInput = z.infer<typeof programEventSchema>;
+export type ProgramEventUpdateInput = z.infer<typeof programEventUpdateSchema>;
 
 /** Transforme une ZodError en map champ -> message (première erreur par champ). */
 export function zodFieldErrors(error: z.ZodError): Record<string, string> {

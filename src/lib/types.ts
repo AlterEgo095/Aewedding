@@ -43,12 +43,65 @@ export type WeddingDTO = {
   slug: string;
   date: string | null;
   location: string | null;
+  /** Nom de la salle / du lieu de réception (Phase 3 — paramètres). */
+  venueName: string | null;
+  /** Lien de carte (Google Maps iframe / share URL). */
+  mapUrl: string | null;
+  /** Numéro WhatsApp au format international digits (ex. "243810000000"). */
+  whatsappContact: string | null;
+  /** Cycle de vie du site public : "draft" | "published". */
+  status: "draft" | "published";
+  /** Date de suspension (modération Super Admin) — null si actif. */
+  suspendedAt: string | null;
+  /** Média de couverture du Hero (id + URL de service /api/media/{id}). */
+  coverMediaId: string | null;
+  /** URL prête à l'emploi de la couverture (optionnel : si chargée). */
+  coverMediaUrl?: string | null;
   themeConfig: ThemeConfig | null;
   createdAt: string;
   updatedAt: string;
   /** Compteurs optionnels (liste du sidebar / dashboard). */
   guestsCount?: number;
   invitationsCount?: number;
+};
+
+/**
+ * Média de la galerie (Phase 3 — upload gestionnaire, Phase 4 — Masonry).
+ * Les fichiers sont convertis en WebP côté serveur (sharp) puis servis
+ * via /api/media/{id} — jamais de chemin disque exposé.
+ */
+export type MediaDTO = {
+  id: string;
+  url: string;
+  fileName: string;
+  mimeType: string;
+  fileSize: number | null;
+  width: number | null;
+  height: number | null;
+  sortOrder: number;
+  /** true si ce média est la couverture actuelle du mariage. */
+  isCover: boolean;
+  createdAt: string;
+};
+
+/** Événement du programme (timeline du site public). */
+export type ProgramEventDTO = {
+  id: string;
+  /** "HH:mm" — l'affichage public trie sur ce champ. */
+  time: string;
+  title: string;
+  description: string | null;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** État complet de l'Espace Gestionnaire (page /dashboard/[weddingId]). */
+export type ManagerSnapshot = {
+  wedding: WeddingDTO;
+  guests: GuestDTO[];
+  media: MediaDTO[];
+  program: ProgramEventDTO[];
 };
 
 export type GuestDTO = {
@@ -144,6 +197,24 @@ export type AdminManagerInfo = {
   temporaryPassword: string | null;
   /** true si le compte gestionnaire vient d'être créé. */
   accountCreated: boolean;
+};
+
+/* ------------------------------------------------------------------ */
+/* Espace Gestionnaire — charges utiles des mutations Phase 3           */
+/* ------------------------------------------------------------------ */
+
+export type PublishResponse = {
+  wedding: WeddingDTO;
+  /** URL publique du site : /m/{slug}. */
+  publicUrl: string;
+  /** true si l'action vient de rendre le site visible. */
+  published: boolean;
+};
+
+export type MediaUploadResponse = {
+  media: MediaDTO;
+  /** true si le média uploadé est devenu la couverture (1re image). */
+  becameCover: boolean;
 };
 
 /* ------------------------------------------------------------------ */

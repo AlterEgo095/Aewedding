@@ -32,12 +32,18 @@ personnel unique — sans compte à créer.
 
 ## Fonctionnalités par phase
 
+Génération 2 de la plateforme — administration complète + diffusion publique :
+
 | Phase | Contenu | État |
 |:-----:|---------|:----:|
-| 1 | Design system *Royal Tech* (Or & Noir), typographies Cinzel / Inter / Montserrat, bibliothèque de composants `ae/*`, landing page | ✅ |
-| 2 | Modèle de données multi-tenant (Prisma), authentification scrypt + sessions httpOnly, pages d'authentification | ✅ |
-| 3 | Dashboard (sidebar rétractable), chat IA avec outils (thème, invitation, invités, e-mails), *Split View* + Live Preview | ✅ |
-| 4 | Portail invité `/invitation/[slug]/[token]`, animation d'ouverture d'enveloppe, formulaire RSVP, mises à jour temps réel | ✅ |
+| 1 | Design system *Royal Tech* (Or & Noir), composants `ae/*`, landing page | ✅ |
+| 2 | Schéma multi-tenant (Prisma), authentification scrypt + sessions httpOnly, garde d'isolation équivalent RLS (`src/lib/tenancy.ts`) | ✅ |
+| 3 | Dashboard planner, agent IA conversationnel (thème, invitation, invités), *Split View* + Live Preview | ✅ |
+| 4 | Portail invité `/invitation/[slug]/[token]`, enveloppe animée, RSVP temps réel (Socket.IO) | ✅ |
+| 5 | **Back-office Super Admin** : liste globale des mariages, création + délégation à un gestionnaire, modération (suspendre / reprendre la main) | ✅ |
+| 6 | **Espace Gestionnaire** : paramètres du mariage (date, lieu, carte, WhatsApp), galerie photos (upload WebP via sharp), programme de la journée, bouton *Publier* (`/m/[slug]`) | ✅ |
+| 7 | **Site public** `/m/[slug]` : hero + compte à rebours, galerie masonry, timeline, carte, bouton WhatsApp flottant | ⏳ |
+| 8 | **Recherche d'invitation** : `findGuestByName` + RSVP `/m/[slug]/invitation/[token]` | ⏳ |
 
 ## Architecture
 
