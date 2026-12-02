@@ -4,6 +4,7 @@ import { getSessionUser, type PublicUser } from "@/lib/auth";
 import { ApiError } from "@/lib/tenancy";
 import { parseThemeConfig } from "@/lib/theme";
 import type {
+  AdminWeddingDTO,
   AiMessageDTO,
   GuestDTO,
   InvitationDTO,
@@ -138,5 +139,51 @@ export function toAiMessageDTO(m: {
     content: m.content,
     toolName: m.toolName,
     createdAt: m.createdAt.toISOString(),
+  };
+}
+
+/**
+ * Sérialiseur back-office : enrichit le DTO standard avec le cycle de vie
+ * (statut, suspension) et l'état de la délégation du gestionnaire.
+ * `members` porte les memberships filtrées role="owner" — il permet de
+ * distinguer un gestionnaire actif d'un gestionnaire révoqué.
+ */
+export function toAdminWeddingDTO(
+  w: {
+    id: string;
+    name: string;
+    slug: string;
+    date: Date | null;
+    location: string | null;
+    status: string;
+    suspendedAt: Date | null;
+    createdAt: Date;
+    updatedAt: Date;
+    owner?: { id: string; email: string; name: string | null } | null;
+    /** Memberships filtrées sur role="owner" (délégation active ?). */
+    members?: { userId: string }[];
+    _count?: { guests?: number; media?: number; program?: number };
+  }
+): AdminWeddingDTO {
+  const managerActive = Boolean(
+    w.owner && w.members?.some((m) => m.userId === w.owner!.id)
+  );
+  return {
+    id: w.id,
+    name: w.name,
+    slug: w.slug,
+    date: w.date ? w.date.toISOString() : null,
+    location: w.location,
+    status: w.status,
+    suspendedAt: w.suspendedAt ? w.suspendedAt.toISOString() : null,
+    createdAt: w.createdAt.toISOString(),
+    updatedAt: w.updatedAt.toISOString(),
+    manager: w.owner
+      ? { id: w.owner.id, email: w.owner.email, name: w.owner.name }
+      : null,
+    managerActive,
+    guestsCount: w._count?.guests,
+    mediaCount: w._count?.media,
+    programCount: w._count?.program,
   };
 }

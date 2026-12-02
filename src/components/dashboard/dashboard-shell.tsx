@@ -10,6 +10,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  ShieldCheck,
   Sparkles,
 } from "lucide-react";
 
@@ -369,7 +370,21 @@ export function DashboardShell({
             </p>
           </div>
 
-          <AeBadge variant="gold" className="hidden sm:inline-flex">
+          {user.role === "super_admin" ? (
+            <AeButton
+              asChild
+              variant="dark"
+              size="sm"
+              className="hidden sm:inline-flex"
+            >
+              <Link href="/admin" aria-label="Ouvrir le back-office">
+                <ShieldCheck aria-hidden />
+                Back-office
+              </Link>
+            </AeButton>
+          ) : null}
+
+          <AeBadge variant="gold" className="hidden lg:inline-flex">
             <Heart aria-hidden />
             Multi-tenant sécurisé
           </AeBadge>

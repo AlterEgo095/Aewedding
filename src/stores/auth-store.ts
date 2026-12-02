@@ -11,6 +11,8 @@ export type AuthUser = {
   id: string;
   email: string;
   name: string | null;
+  /** Rôle plateforme : "user" | "manager" | "super_admin". */
+  role: string;
 };
 
 export type AuthStatus = "loading" | "authenticated" | "unauthenticated";

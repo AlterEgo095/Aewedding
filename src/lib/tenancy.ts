@@ -187,6 +187,9 @@ export async function listAllWeddingsForAdmin() {
     orderBy: { createdAt: "desc" },
     include: {
       owner: { select: { id: true, email: true, name: true } },
+      // Uniquement les memberships du gestionnaire désigné : permet de
+      // distinguer "gestionnaire actif" de "gestionnaire révoqué".
+      members: { where: { role: "owner" }, select: { userId: true } },
       _count: { select: { guests: true, media: true, program: true } },
     },
   });

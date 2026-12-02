@@ -79,6 +79,46 @@ export const chatMessageSchema = z.object({
     .max(2000, "Le message ne peut pas dépasser 2000 caractères."),
 });
 
+/* ------------------------------------------------------------------ */
+/* Super Admin — back-office plateforme                                 */
+/* ------------------------------------------------------------------ */
+
+const managerFields = {
+  managerEmail: z
+    .email("Adresse email du gestionnaire invalide.")
+    .max(160),
+  managerName: z
+    .string()
+    .trim()
+    .min(2, "Le nom du gestionnaire doit contenir au moins 2 caractères.")
+    .max(80, "Le nom ne peut pas dépasser 80 caractères.")
+    .optional()
+    .nullable(),
+  /**
+   * Mot de passe temporaire du compte créé. S'il est omis, un mot de passe
+   * fort est généré côté serveur et retourné UNE SEULE fois au Super Admin.
+   */
+  managerPassword: z
+    .string()
+    .min(8, "Le mot de passe doit contenir au moins 8 caractères.")
+    .max(72, "Le mot de passe ne peut pas dépasser 72 caractères.")
+    .optional()
+    .nullable(),
+} satisfies z.ZodRawShape;
+
+/** (Super Admin) Création d'un mariage + délégation à un gestionnaire. */
+export const adminCreateWeddingSchema = createWeddingSchema.extend(managerFields);
+
+/** (Super Admin) Réassignation du gestionnaire d'un mariage existant. */
+export const adminAssignManagerSchema = z.object(managerFields);
+
+/** (Super Admin) Modération : suspendre ou réactiver un mariage. */
+export const adminWeddingStatusSchema = z.object({
+  action: z.enum(["suspend", "reactivate"], {
+    message: "Action de modération invalide.",
+  }),
+});
+
 /**
  * Réponse RSVP d'un invité (portail public, sans compte).
  * Le couple (slug, token) est validé dans la route avant application.
@@ -97,6 +137,8 @@ export const rsvpUpdateSchema = z.object({
 
 export type CreateWeddingInput = z.infer<typeof createWeddingSchema>;
 export type ChatMessageInput = z.infer<typeof chatMessageSchema>;
+export type AdminCreateWeddingInput = z.infer<typeof adminCreateWeddingSchema>;
+export type AdminAssignManagerInput = z.infer<typeof adminAssignManagerSchema>;
 
 /** Transforme une ZodError en map champ -> message (première erreur par champ). */
 export function zodFieldErrors(error: z.ZodError): Record<string, string> {

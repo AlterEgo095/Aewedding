@@ -111,6 +111,42 @@ export type ChatResponse = {
 };
 
 /* ------------------------------------------------------------------ */
+/* Back-office Super Admin (périmètre plateforme, garde super_admin)   */
+/* ------------------------------------------------------------------ */
+
+export type AdminWeddingDTO = {
+  id: string;
+  name: string;
+  slug: string;
+  date: string | null;
+  location: string | null;
+  /** "draft" | "published" — cycle de vie du site public. */
+  status: string;
+  /** Date de suspension (modération) — null si actif. */
+  suspendedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  /** Gestionnaire désigné (weddings.owner_id). */
+  manager: { id: string; email: string; name: string | null } | null;
+  /** false si l'accès du gestionnaire a été révoqué (plus de membership). */
+  managerActive: boolean;
+  guestsCount?: number;
+  mediaCount?: number;
+  programCount?: number;
+};
+
+/** Informations de délégation retournées à la création/réassignation. */
+export type AdminManagerInfo = {
+  id: string;
+  email: string;
+  name: string | null;
+  /** Mot de passe temporaire — retourné UNE SEULE fois, jamais stocké en clair. */
+  temporaryPassword: string | null;
+  /** true si le compte gestionnaire vient d'être créé. */
+  accountCreated: boolean;
+};
+
+/* ------------------------------------------------------------------ */
 /* Portail invité public (aucune donnée sensible : ni email ni token   */
 /* renvoyés, le token est déjà dans l'URL)                             */
 /* ------------------------------------------------------------------ */
