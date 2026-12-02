@@ -1,0 +1,111 @@
+/**
+ * AE WEDDINGS — Types partagés client / serveur
+ *
+ * Contrat unique entre les route handlers (src/app/api/**) et
+ * l'interface du dashboard (src/components/dashboard/**).
+ */
+
+/* ------------------------------------------------------------------ */
+/* Thème du mariage (JSON sérialisé dans Wedding.themeConfig)          */
+/* ------------------------------------------------------------------ */
+
+export type ThemePalette = {
+  /** Couleur principale (or par défaut) — format hex "#rrggbb". */
+  primary: string;
+  /** Couleur de fond du visuel d'invitation. */
+  background: string;
+  /** Couleur d'accent secondaire. */
+  accent: string;
+};
+
+export type ThemeTypography = {
+  /** Police des titres (ex. "Cinzel", "Playfair Display"). */
+  display: string;
+  /** Police du texte courant (ex. "Inter", "Cormorant Garamond"). */
+  body: string;
+};
+
+export type ThemeConfig = {
+  vibe: string;
+  palette: ThemePalette;
+  typography: ThemeTypography;
+  description?: string;
+};
+
+/* ------------------------------------------------------------------ */
+/* DTOs renvoyés par l'API (jamais de passwordHash ni de données       */
+/* d'autres tenants : tout passe par le garde multi-tenant).           */
+/* ------------------------------------------------------------------ */
+
+export type WeddingDTO = {
+  id: string;
+  name: string;
+  slug: string;
+  date: string | null;
+  location: string | null;
+  themeConfig: ThemeConfig | null;
+  createdAt: string;
+  updatedAt: string;
+  /** Compteurs optionnels (liste du sidebar / dashboard). */
+  guestsCount?: number;
+  invitationsCount?: number;
+};
+
+export type GuestDTO = {
+  id: string;
+  name: string;
+  email: string | null;
+  rsvpStatus: "pending" | "confirmed" | "declined" | "maybe";
+  tableNumber: number | null;
+  dietaryReqs: string | null;
+  guestToken: string;
+  emailSentAt: string | null;
+  createdAt: string;
+};
+
+export type InvitationDTO = {
+  id: string;
+  title: string;
+  htmlContent: string;
+  designMeta: string | null;
+  isPrimary: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type AiMessageDTO = {
+  id: string;
+  /** "user" | "assistant" | "tool" */
+  role: "user" | "assistant" | "tool";
+  content: string;
+  toolName: string | null;
+  createdAt: string;
+};
+
+/** Snapshot complet d'un tenant — renvoyé après chaque mutation. */
+export type WeddingSnapshot = {
+  wedding: WeddingDTO;
+  guests: GuestDTO[];
+  invitations: InvitationDTO[];
+};
+
+/* ------------------------------------------------------------------ */
+/* Charge utile des requêtes                                           */
+/* ------------------------------------------------------------------ */
+
+export type CreateWeddingInput = {
+  name: string;
+  date?: string | null;
+  location?: string | null;
+};
+
+export type AddGuestsInput = {
+  guests: { name: string; email?: string | null }[];
+};
+
+export type ChatResponse = {
+  /** Messages nouvellement persistés (dans l'ordre chronologique). */
+  messages: AiMessageDTO[];
+  /** État à jour du tenant après exécution des outils. */
+  snapshot: WeddingSnapshot;
+};

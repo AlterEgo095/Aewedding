@@ -1,0 +1,262 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* ==========================================================================
+   AE WEDDINGS — DESIGN SYSTEM "ROYAL TECH" (Or & Noir)
+   Tokens de marque — voir aussi src/components/ae/ pour les composants.
+   ========================================================================== */
+
+@theme inline {
+  /* --- Mapping shadcn/ui --- */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  /* --- Tokens de marque exposés en utilitaires Tailwind ---
+     Exemples : text-gold, bg-gold/10, border-gold/20, bg-surface, text-ink */
+  --color-gold: var(--c-gold);
+  --color-gold-light: var(--c-gold-light);
+  --color-gold-dark: var(--c-gold-dark);
+  --color-surface: var(--c-surface);
+  --color-surface-2: var(--c-surface-2);
+  --color-ink: var(--c-bg);
+  --color-cream: var(--c-text);
+
+  /* --- Familles typographiques ---
+     font-display -> Cinzel (titres nobles)
+     font-sans    -> Inter  (texte courant)
+     font-ui      -> Montserrat (boutons / labels) */
+  --font-display: var(--font-cinzel), "Cinzel", Georgia, serif;
+  --font-sans: var(--font-inter), "Inter", system-ui, sans-serif;
+  --font-ui: var(--font-montserrat), "Montserrat", system-ui, sans-serif;
+}
+
+:root {
+  /* ===== AE WEDDINGS — CORE TOKENS ===== */
+  --c-bg: #050505;               /* Noir profond */
+  --c-surface: #0f0f11;          /* Panneaux / Cartes */
+  --c-surface-2: #16161a;        /* Surfaces élevées */
+  --c-gold: #d4af37;             /* Or principal */
+  --c-gold-light: #f3e5ab;       /* Or clair */
+  --c-gold-dark: #aa7700;        /* Or sombre */
+  --c-text: #f5f5f5;             /* Blanc cassé */
+  --c-muted: #a0a0a0;            /* Texte secondaire */
+
+  --gradient-gold: linear-gradient(135deg, #f3e5ab 0%, #d4af37 50%, #aa7700 100%);
+  --glass-bg: rgba(15, 15, 17, 0.6);
+  --glass-border: rgba(212, 175, 55, 0.2);
+  --glow-gold: 0 0 48px rgba(212, 175, 55, 0.14);
+
+  /* ===== Mapping shadcn/ui sur la marque (thème sombre verrouillé) ===== */
+  --radius: 0.75rem;
+  --background: var(--c-bg);
+  --foreground: var(--c-text);
+  --card: var(--c-surface);
+  --card-foreground: var(--c-text);
+  --popover: var(--c-surface);
+  --popover-foreground: var(--c-text);
+  --primary: var(--c-gold);
+  --primary-foreground: #050505;
+  --secondary: var(--c-surface-2);
+  --secondary-foreground: var(--c-gold-light);
+  --muted: var(--c-surface-2);
+  --muted-foreground: var(--c-muted);
+  --accent: rgba(212, 175, 55, 0.1);
+  --accent-foreground: var(--c-gold-light);
+  --destructive: #e5484d;
+  --border: rgba(212, 175, 55, 0.18);
+  --input: rgba(212, 175, 55, 0.25);
+  --ring: var(--c-gold);
+  --chart-1: var(--c-gold);
+  --chart-2: var(--c-gold-light);
+  --chart-3: var(--c-gold-dark);
+  --chart-4: #8a7a52;
+  --chart-5: #6b5d3a;
+  --sidebar: var(--c-surface);
+  --sidebar-foreground: var(--c-text);
+  --sidebar-primary: var(--c-gold);
+  --sidebar-primary-foreground: #050505;
+  --sidebar-accent: rgba(212, 175, 55, 0.1);
+  --sidebar-accent-foreground: var(--c-gold-light);
+  --sidebar-border: rgba(212, 175, 55, 0.18);
+  --sidebar-ring: var(--c-gold);
+
+  color-scheme: dark;
+}
+
+/* Marque sombre verrouillée : .dark hérite des mêmes valeurs */
+.dark {
+  color-scheme: dark;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    scroll-behavior: smooth;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    letter-spacing: 0.01em;
+  }
+
+  ::selection {
+    background: rgba(212, 175, 55, 0.35);
+    color: #fff8e1;
+  }
+
+  /* Scrollbar fine, teintée or */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #0a0a0c;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(212, 175, 55, 0.35);
+    border-radius: 8px;
+    border: 2px solid #0a0a0c;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(212, 175, 55, 0.55);
+  }
+}
+
+@layer utilities {
+  /* Texte dégradé or — titres nobles */
+  .text-gradient-gold {
+    background: var(--gradient-gold);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  /* Panneau glassmorphism or/noir */
+  .glass {
+    background: var(--glass-bg);
+    -webkit-backdrop-filter: blur(20px) saturate(140%);
+    backdrop-filter: blur(20px) saturate(140%);
+    border: 1px solid var(--glass-border);
+  }
+
+  /* Fine ligne dorée (hairline) */
+  .gold-hairline {
+    height: 1px;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(212, 175, 55, 0.55) 50%,
+      transparent 100%
+    );
+  }
+
+  /* Grain cinématographique très subtil */
+  .grain::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.05;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  /* Halo doré d'arrière-plan */
+  .gold-glow {
+    box-shadow: var(--glow-gold);
+  }
+
+  /* Anneau décoratif conique (décor hero) */
+  .gold-ring {
+    background: conic-gradient(
+      from 120deg,
+      transparent 0%,
+      rgba(212, 175, 55, 0.35) 20%,
+      transparent 40%,
+      transparent 60%,
+      rgba(243, 229, 171, 0.25) 80%,
+      transparent 100%
+    );
+  }
+
+  /* Animation de flottement lent (décor) */
+  .animate-float {
+    animation: ae-float 9s ease-in-out infinite;
+  }
+  .animate-float-delayed {
+    animation: ae-float 12s ease-in-out 1.5s infinite;
+  }
+
+  /* Shimmer horizontal (brillance) */
+  .animate-shimmer {
+    background-size: 200% 100%;
+    animation: ae-shimmer 7s linear infinite;
+  }
+}
+
+@keyframes ae-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-16px);
+  }
+}
+
+@keyframes ae-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+/* ==========================================================================
+   ACCESSIBILITÉ — prefers-reduced-motion
+   Toutes les animations CSS sont neutralisées si l'utilisateur le demande.
+   Les animations Framer Motion respectent useReducedMotion côté JS.
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

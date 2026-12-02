@@ -1,0 +1,150 @@
+// ============================================================================
+// AE WEDDINGS — Schéma multi-tenant
+//
+// Principe : chaque mariage (Wedding) est un "tenant". Toutes les données
+// métier (Guest, Invitation, AiMessage) portent un wedding_id et sont
+// chaînées en cascade vers le mariage.
+//
+// Équivalent RLS (SQLite ne supporte pas Row Level Security) :
+// l'isolation est appliquée en couche applicative via src/lib/tenancy.ts —
+// chaque route API DOIT passer par assertWeddingAccess(userId, weddingId)
+// avant toute lecture/écriture (cf. politique documentée dans ce fichier).
+//
+// Politique d'isolation (équivalent des policies RLS Supabase) :
+//   - Wedding        : lisible/modifiable si membre (WeddingMember) du mariage
+//   - Guest          : si membre du wedding_id parent
+//   - Invitation     : si membre du wedding_id parent
+//   - AiMessage      : si membre du wedding_id parent
+//   - Guest Portal   : accès public par guest_token unique (UUID, sans compte)
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+/// Comptes utilisateurs (planners / couples).
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String?
+  passwordHash String // format "scrypt:salt:hash" — jamais exposé via l'API
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  sessions      Session[]
+  memberships   WeddingMember[]
+  ownedWeddings Wedding[] @relation("WeddingOwner")
+}
+
+/// Sessions serveur (cookie httpOnly -> id de session, révocable).
+model Session {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+/// Le tenant : un mariage.
+model Wedding {
+  id          String    @id @default(cuid())
+  name        String // ex. "Jeanne & Laurent"
+  slug        String    @unique // pour le portail invité public /i/{slug}/{token}
+  date        DateTime?
+  location    String?
+  // Configuration visuelle du thème (JSON sérialisé : couleurs, typo, vibe)
+  themeConfig String?
+
+  ownerId String
+  owner   User    @relation("WeddingOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+
+  members     WeddingMember[]
+  guests      Guest[]
+  invitations Invitation[]
+  aiMessages  AiMessage[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([ownerId])
+}
+
+/// Table de liaison membre <-> mariage (définit qui a accès à quel tenant).
+/// C'est LA table interrogée par assertWeddingAccess() — l'équivalent
+/// applicatif des policies RLS "wedding_members".
+model WeddingMember {
+  id        String     @id @default(cuid())
+  weddingId String
+  userId    String
+  // owner | planner | observer
+  role      String     @default("planner")
+
+  wedding Wedding @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([weddingId, userId])
+  @@index([userId])
+}
+
+/// Invités d'un mariage (scopés par wedding_id).
+model Guest {
+  id          String    @id @default(cuid())
+  weddingId   String
+  wedding     Wedding   @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  name        String
+  email       String?
+  // pending | confirmed | declined | maybe
+  rsvpStatus  String    @default("pending")
+  tableNumber Int?
+  dietaryReqs String?
+  // Token unique pour le portail RSVP public, sans création de compte
+  guestToken  String    @unique @default(uuid())
+  // Date d'envoi de l'invitation par email (campagne)
+  emailSentAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([weddingId])
+  @@index([rsvpStatus])
+}
+
+/// Designs et textes d'invitation générés par l'IA (scopés par wedding_id).
+model Invitation {
+  id          String   @id @default(cuid())
+  weddingId   String
+  wedding     Wedding  @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  title       String   @default("Invitation principale")
+  htmlContent String
+  // Métadonnées de design (JSON sérialisé : palette, polices, style)
+  designMeta  String?
+  isPrimary   Boolean  @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([weddingId])
+}
+
+/// Historique de conversation avec l'agent IA (scopé par wedding_id).
+model AiMessage {
+  id        String   @id @default(cuid())
+  weddingId String
+  wedding   Wedding  @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  // user | assistant | system | tool
+  role      String
+  content   String
+  // Nom de l'outil appelé si role = "tool"
+  toolName  String?
+
+  createdAt DateTime @default(now())
+
+  @@index([weddingId])
+}

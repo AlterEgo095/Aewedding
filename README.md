@@ -1,0 +1,130 @@
+<div align="center">
+
+# AE Weddings
+
+**Plateforme SaaS multi-tenant de création de mariages assistée par IA**
+
+Design *Royal Tech* — Or & Noir · Glassmorphism · Typographie Cinzel
+
+![AE Weddings — Hero](public/images/hero-ambient.png)
+
+[![Next.js 16](https://img.shields.io/badge/Next.js-16-black?logo=nextdotjs)](https://nextjs.org)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+[![Tailwind CSS 4](https://img.shields.io/badge/Tailwind_CSS-4-06b6d4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com)
+[![Prisma](https://img.shields.io/badge/Prisma-6-2d3748?logo=prisma&logoColor=white)](https://www.prisma.io)
+[![License: Private](https://img.shields.io/badge/License-Propri%C3%A9taire-gold)](#licence)
+
+</div>
+
+---
+
+## Vue d'ensemble
+
+AE Weddings permet aux planners et aux couples de créer, mettre en scène et diffuser des
+invitations de mariage haut de gamme. Un assistant IA conversationnel génère le thème visuel,
+l'invitation et les campagnes d'invités, tandis que chaque invité répond au RSVP via un lien
+personnel unique — sans compte à créer.
+
+- **Multi-tenant strict** : chaque mariage est un tenant isolé ; toutes les données métier
+  portent un `wedding_id` vérifié à chaque requête.
+- **Invitations générées par IA** : thème, textes et mise en page pilotés par le chat.
+- **Portail invité sans friction** : réponse RSVP par token UUID personnel.
+
+## Fonctionnalités par phase
+
+| Phase | Contenu | État |
+|:-----:|---------|:----:|
+| 1 | Design system *Royal Tech* (Or & Noir), typographies Cinzel / Inter / Montserrat, bibliothèque de composants `ae/*`, landing page | ✅ |
+| 2 | Modèle de données multi-tenant (Prisma), authentification scrypt + sessions httpOnly, pages d'authentification | ✅ |
+| 3 | Dashboard (sidebar rétractable), chat IA avec outils (thème, invitation, invités, e-mails), *Split View* + Live Preview | ✅ |
+| 4 | Portail invité `/invitation/[slug]/[token]`, animation d'ouverture d'enveloppe, formulaire RSVP, mises à jour temps réel | ✅ |
+
+## Architecture
+
+### Isolation multi-tenant
+
+SQLite ne supporte pas Row Level Security : l'équivalent applicatif des *policies RLS* de
+Supabase est concentré dans un point unique — `src/lib/tenancy.ts`. **Toute** route API qui
+lit ou écrit des données métier doit passer par `assertWeddingRead` / `assertWeddingWrite`
+avant la requête Prisma. Les invités répondent quant à eux via un `guest_token` UUID
+(`Guest.guestToken`, sans compte), valié contre le couple `(wedding.slug, guest.token)`.
+
+```
+Utilisateur ──▶ Session cookie (httpOnly, révocable) ──▶ wedding_members ──▶ tenant
+Invité     ──▶ /invitation/{slug}/{token} (public)     ──▶ Guest unique    ──▶ RSVP
+```
+
+### Assistant IA (outils)
+
+Le chat du dashboard s'appuie sur `z-ai-web-dev-sdk` (côté serveur uniquement) et expose
+quatre outils : `updateWeddingTheme`, `createInvitation`, `addGuestsBulk`, `sendEmails`.
+Chaque tool-call est persisté (`AiMessage`) et le snapshot du tenant est renvoyé au client
+après chaque tour de conversation.
+
+### Temps réel
+
+Un micro-service Socket.IO dédié (`mini-services/realtime-service`, port 3003) diffuse les
+événements `rsvp:update` et `invitation:update` aux salons `wedding:{id}` : le dashboard
+réagit en direct quand un invité répond, et le portail invité se rafraîchit si l'invitation
+est modifiée pendant la consultation.
+
+## Stack technique
+
+- **Framework** : Next.js 16 (App Router, Server Components par défaut, Route Handlers)
+- **Langage** : TypeScript 5 strict
+- **UI** : Tailwind CSS 4 (`@theme inline`), shadcn/ui, Framer Motion 12 (`prefers-reduced-motion` respecté)
+- **Données** : Prisma 6 + SQLite
+- **IA** : z-ai-web-dev-sdk (backend uniquement)
+- **Temps réel** : Socket.IO (micro-service indépendant)
+- **Polices** : Cinzel · Inter · Montserrat via `next/font`
+
+## Démarrage
+
+```bash
+# 1. Dépendances
+bun install
+
+# 2. Variables d'environnement
+echo 'DATABASE_URL="file:./db/custom.db"' > .env
+
+# 3. Schéma de base de données
+bun run db:push
+
+# 4. Développement (Next.js :3000 + realtime :3003)
+bun run dev
+bun run dev --prefix mini-services/realtime-service
+
+# 5. Qualité
+bun run lint
+```
+
+## Structure du projet
+
+```
+src/
+├── app/
+│   ├── api/                    # Route Handlers (auth, weddings, guests, chat, RSVP public)
+│   ├── dashboard/              # Dashboard protégé (layout + workspace par mariage)
+│   └── invitation/[slug]/[token]/  # Portail invité public
+├── components/
+│   ├── ae/                     # Design system AE (Button, Card, Badge, Reveal…)
+│   ├── dashboard/              # Sidebar, chat IA, invités, thème, preview
+│   └── invitation/             # Enveloppe animée, formulaire RSVP
+├── lib/                        # tenancy, auth, ai-tools, validators, invitation-template
+└── stores/                     # Zustand (session)
+prisma/schema.prisma            # Modèle multi-tenant (User, Wedding, Guest, Invitation…)
+mini-services/realtime-service  # Socket.IO — diffusion RSVP / invitation
+```
+
+## Sécurité
+
+- Mots de passe : scrypt + sel aléatoire, comparaison en temps constant.
+- Sessions en base (révocables) exposées par cookie `httpOnly`, `SameSite=Lax`.
+- Aucun `passwordHash` ni token sensible n'est sérialisé vers le client.
+- Limitation de débit sur les endpoints publics (RSVP).
+- Contenu HTML d'invitation généré uniquement par un moteur de gabarit échappé
+  (`src/lib/invitation-template.ts`) — aucune injection utilisateur brute.
+
+## Licence
+
+© AE Weddings — Tous droits réservés. Code propriétaire, diffusion interdite sans accord écrit.
