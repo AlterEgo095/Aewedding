@@ -1,21 +1,43 @@
 // ============================================================================
-// AE WEDDINGS — Schéma multi-tenant
+// AE WEDDINGS — Schéma multi-tenant (Phase 1 : Données & Politiques d'accès)
 //
 // Principe : chaque mariage (Wedding) est un "tenant". Toutes les données
-// métier (Guest, Invitation, AiMessage) portent un wedding_id et sont
-// chaînées en cascade vers le mariage.
+// métier (Guest, Invitation, Media, ProgramEvent, AiMessage) portent un
+// wedding_id et sont chaînées en cascade vers le mariage.
 //
-// Équivalent RLS (SQLite ne supporte pas Row Level Security) :
-// l'isolation est appliquée en couche applicative via src/lib/tenancy.ts —
-// chaque route API DOIT passer par assertWeddingAccess(userId, weddingId)
-// avant toute lecture/écriture (cf. politique documentée dans ce fichier).
+// ─────────────────────────────────────────────────────────────────────────────
+// ÉQUIVALENT RLS — MATRICE DES POLITIQUES D'ACCÈS
+// SQLite ne supporte pas Row Level Security : chaque politique ci-dessous est
+// un garde applicatif OBLIGATOIRE implémenté dans src/lib/tenancy.ts.
+// Aucune route API ne doit requêter les tables métier sans passer par ce garde.
 //
-// Politique d'isolation (équivalent des policies RLS Supabase) :
-//   - Wedding        : lisible/modifiable si membre (WeddingMember) du mariage
-//   - Guest          : si membre du wedding_id parent
-//   - Invitation     : si membre du wedding_id parent
-//   - AiMessage      : si membre du wedding_id parent
-//   - Guest Portal   : accès public par guest_token unique (UUID, sans compte)
+//  1) Rôle plateforme (users.role) — accès global
+//     · super_admin → voit et gère TOUT (création de mariages, assignment des
+//       gestionnaires, suspension/réactivation)
+//     · manager     → ne voit QUE les mariages où il figure dans wedding_members
+//     · user        → aucun accès back-office
+//
+//  2) Tables métier (guests, invitations, media, program, ai_messages)
+//     · SELECT  → membre du wedding_id parent (owner | planner | observer)
+//                 ou super_admin
+//     · UPDATE/DELETE → owner | planner du wedding_id parent, ou super_admin
+//
+//  3) Table weddings
+//     · SELECT/UPDATE contenu → membre du mariage, ou super_admin
+//     · PUBLIER (status draft→published) → owner | planner, ou super_admin
+//     · SUSPENDRE (suspended_at) → super_admin uniquement
+//
+//  4) Accès PUBLIC sans compte (portail invité) — lecture seule
+//     · /m/[slug]                    → weddings.slug, uniquement si
+//                                      status="published" ET suspended_at IS NULL
+//                                      (sinon 404)
+//     · /m/[slug]/invitation/[token] → guests.guest_token vérifié ENSEMBLE avec
+//                                      le slug du mariage (empêche l'usage d'un
+//                                      token émis par un autre mariage)
+// ─────────────────────────────────────────────────────────────────────────────
+// Conventions : tables et colonnes en snake_case (@@map / @map) pour rester
+// fidèle au nommage SQL demandé (weddings, wedding_members, media, program,
+// guests) et faciliter une migration future vers PostgreSQL (Supabase).
 // ============================================================================
 
 generator client {
@@ -27,124 +49,192 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-/// Comptes utilisateurs (planners / couples).
+/// Comptes utilisateurs de la plateforme (super admins, gestionnaires, couples).
 model User {
   id           String   @id @default(cuid())
   email        String   @unique
   name         String?
-  passwordHash String // format "scrypt:salt:hash" — jamais exposé via l'API
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  passwordHash String   @map("password_hash") // format "salt:hash" (scrypt) — jamais exposé
+  // "user" | "manager" | "super_admin" — rôle PLATEFORME (cf. matrice RLS)
+  role         String   @default("user")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
 
   sessions      Session[]
   memberships   WeddingMember[]
   ownedWeddings Wedding[] @relation("WeddingOwner")
+
+  @@map("users")
 }
 
-/// Sessions serveur (cookie httpOnly -> id de session, révocable).
+/// Sessions serveur (cookie httpOnly -> id de session, révocables en base).
 model Session {
   id        String   @id @default(uuid())
-  userId    String
+  userId    String   @map("user_id")
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  expiresAt DateTime
-  createdAt DateTime @default(now())
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
 
   @@index([userId])
+  @@map("sessions")
 }
 
-/// Le tenant : un mariage.
+/// LE tenant : un mariage. Le site public n'existe que si publié et actif.
 model Wedding {
-  id          String    @id @default(cuid())
-  name        String // ex. "Jeanne & Laurent"
-  slug        String    @unique // pour le portail invité public /i/{slug}/{token}
-  date        DateTime?
-  location    String?
-  // Configuration visuelle du thème (JSON sérialisé : couleurs, typo, vibe)
-  themeConfig String?
+  id       String    @id @default(cuid())
+  name     String // ex. "Marie & Jean"
+  slug     String    @unique // URL publique : /m/{slug}
+  date     DateTime?
+  location String? // adresse / ville de réception
+  venueName String? @map("venue_name") // nom de la salle des fêtes
+  mapUrl   String?   @map("map_url") // lien iframe Google Maps du lieu
+  // Numéro WhatsApp international (format wa.me, ex. 243810000000)
+  whatsappContact String? @map("whatsapp_contact")
+  // Configuration visuelle du thème (JSON sérialisé : or/blanc/noir, typo, vibe)
+  themeConfig String? @map("theme_config")
+  // Cycle de vie publication : "draft" | "published" (404 côté public si draft)
+  status      String    @default("draft")
+  // Modération Super Admin : null = actif, date de suspension sinon
+  suspendedAt DateTime? @map("suspended_at")
 
-  ownerId String
-  owner   User    @relation("WeddingOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  ownerId String @map("owner_id")
+  owner   User   @relation("WeddingOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+
+  // Photo de couverture du Hero (choisie parmi les Media du mariage)
+  coverMediaId String? @unique @map("cover_media_id")
+  coverMedia   Media?  @relation("WeddingCover", fields: [coverMediaId], references: [id], onDelete: SetNull)
 
   members     WeddingMember[]
   guests      Guest[]
   invitations Invitation[]
   aiMessages  AiMessage[]
+  media       Media[]
+  program     ProgramEvent[]
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   @@index([ownerId])
+  @@index([status])
+  @@map("weddings")
 }
 
-/// Table de liaison membre <-> mariage (définit qui a accès à quel tenant).
+/// Table de liaison membre <-> mariage (définit QUI accède à QUEL tenant).
 /// C'est LA table interrogée par assertWeddingAccess() — l'équivalent
 /// applicatif des policies RLS "wedding_members".
 model WeddingMember {
-  id        String     @id @default(cuid())
-  weddingId String
-  userId    String
-  // owner | planner | observer
-  role      String     @default("planner")
+  id        String @id @default(cuid())
+  weddingId String @map("wedding_id")
+  userId    String @map("user_id")
+  // "owner" | "planner" | "observer" — rôle TENANT (écriture sauf observer)
+  role      String @default("planner")
 
   wedding Wedding @relation(fields: [weddingId], references: [id], onDelete: Cascade)
   user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([weddingId, userId])
   @@index([userId])
+  @@map("wedding_members")
 }
 
-/// Invités d'un mariage (scopés par wedding_id).
+/// Galerie photos du mariage (uploadée par le gestionnaire, lisible en public
+/// UNIQUEMENT si le mariage est publié et actif).
+model Media {
+  id        String  @id @default(cuid())
+  weddingId String  @map("wedding_id")
+  wedding   Wedding @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  url       String // chemin public (ex. /uploads/{weddingId}/{fichier}.webp)
+  fileName  String  @map("file_name")
+  mimeType  String  @map("mime_type")
+  fileSize  Int?    @map("file_size") // octets
+  width     Int? // dimensions pour la grille Masonry
+  height    Int?
+  sortOrder Int     @default(0) @map("sort_order")
+
+  // Inverse de Wedding.coverMedia (une seule couverture par mariage)
+  coverFor Wedding? @relation("WeddingCover")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([weddingId])
+  @@map("media")
+}
+
+/// Timeline du programme (Heure, Titre, Description) — lisible en public
+/// UNIQUEMENT si le mariage est publié et actif.
+model ProgramEvent {
+  id          String  @id @default(cuid())
+  weddingId   String  @map("wedding_id")
+  wedding     Wedding @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  // "14:30" — format HH:mm (évite les pièges de fuseau horaire d'un DateTime)
+  time        String
+  title       String // ex. "Cérémonie religieuse"
+  description String?
+  sortOrder   Int     @default(0) @map("sort_order")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([weddingId])
+  @@map("program")
+}
+
+/// Invités d'un mariage (scopés par wedding_id). Le guest_token permet le RSVP
+/// sans compte ; il est toujours vérifié conjointement avec le slug du mariage.
 model Guest {
   id          String    @id @default(cuid())
-  weddingId   String
+  weddingId   String    @map("wedding_id")
   wedding     Wedding   @relation(fields: [weddingId], references: [id], onDelete: Cascade)
   name        String
   email       String?
-  // pending | confirmed | declined | maybe
-  rsvpStatus  String    @default("pending")
-  tableNumber Int?
-  dietaryReqs String?
+  // "pending" | "confirmed" | "declined" | "maybe"
+  rsvpStatus  String    @default("pending") @map("rsvp_status")
+  tableNumber Int?      @map("table_number")
+  dietaryReqs String?   @map("dietary_reqs")
   // Token unique pour le portail RSVP public, sans création de compte
-  guestToken  String    @unique @default(uuid())
+  guestToken  String    @unique @default(uuid()) @map("guest_token")
   // Date d'envoi de l'invitation par email (campagne)
-  emailSentAt DateTime?
+  emailSentAt DateTime? @map("email_sent_at")
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   @@index([weddingId])
   @@index([rsvpStatus])
+  @@map("guests")
 }
 
 /// Designs et textes d'invitation générés par l'IA (scopés par wedding_id).
 model Invitation {
   id          String   @id @default(cuid())
-  weddingId   String
+  weddingId   String   @map("wedding_id")
   wedding     Wedding  @relation(fields: [weddingId], references: [id], onDelete: Cascade)
   title       String   @default("Invitation principale")
-  htmlContent String
+  htmlContent String   @map("html_content")
   // Métadonnées de design (JSON sérialisé : palette, polices, style)
-  designMeta  String?
-  isPrimary   Boolean  @default(false)
+  designMeta  String?  @map("design_meta")
+  isPrimary   Boolean  @default(false) @map("is_primary")
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   @@index([weddingId])
+  @@map("invitations")
 }
 
 /// Historique de conversation avec l'agent IA (scopé par wedding_id).
 model AiMessage {
   id        String   @id @default(cuid())
-  weddingId String
+  weddingId String   @map("wedding_id")
   wedding   Wedding  @relation(fields: [weddingId], references: [id], onDelete: Cascade)
-  // user | assistant | system | tool
+  // "user" | "assistant" | "system" | "tool"
   role      String
   content   String
   // Nom de l'outil appelé si role = "tool"
-  toolName  String?
+  toolName  String?  @map("tool_name")
 
-  createdAt DateTime @default(now())
+  createdAt DateTime @default(now()) @map("created_at")
 
   @@index([weddingId])
+  @@map("ai_messages")
 }

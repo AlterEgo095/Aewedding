@@ -34,14 +34,17 @@ export type PublicUser = {
   id: string;
   email: string;
   name: string | null;
+  /** Rôle plateforme : "user" | "manager" | "super_admin". */
+  role: string;
 };
 
 export function publicUser(user: {
   id: string;
   email: string;
   name: string | null;
+  role: string;
 }): PublicUser {
-  return { id: user.id, email: user.email, name: user.name };
+  return { id: user.id, email: user.email, name: user.name, role: user.role };
 }
 
 /** Hash un mot de passe -> "salt:hash" (hex). */
