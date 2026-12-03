@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { db } from "@/lib/db";
+import { assertCsrf } from "@/lib/csrf-guard";
 import { clientKey, rateLimit } from "@/lib/rate-limit";
 import { apiErrorResponse, toAdminWeddingDTO } from "@/lib/api-helpers";
 import { ApiError, requireSuperAdmin } from "@/lib/tenancy";
@@ -22,6 +23,7 @@ export async function POST(
   { params }: { params: Promise<{ weddingId: string }> }
 ) {
   try {
+    assertCsrf(request);
     await requireSuperAdmin();
 
     if (!rateLimit(clientKey(request, "admin-status"), 20, 60_000)) {

@@ -1,4 +1,3 @@
-import { promises as fs } from "node:fs";
 import path from "node:path";
 
 import { NextResponse } from "next/server";
@@ -6,6 +5,8 @@ import sharp, { type OutputInfo } from "sharp";
 
 import { db } from "@/lib/db";
 import { apiErrorResponse, requireUser, toMediaDTO } from "@/lib/api-helpers";
+import { assertCsrf } from "@/lib/csrf-guard";
+import { getStorageProvider } from "@/lib/storage";
 import { assertWeddingRead, assertWeddingWrite } from "@/lib/tenancy";
 
 /**
@@ -16,10 +17,14 @@ import { assertWeddingRead, assertWeddingWrite } from "@/lib/tenancy";
  *  1. Validation MIME (jpeg/png/webp/avif/gif) + taille max 8 Mo.
  *  2. Conversion systématique en WebP via sharp : rotation EXIF corrigée,
  *     redimensionnement borné à 1920 px (le plus grand côté), qualité 82.
- *  3. Stockage disque hors de public/ : uploads/{weddingId}/{uuid}.webp —
- *     le fichier n'est JAMAIS servi en statique, toujours via /api/media/{id}
- *     qui applique la politique de visibilité (publié OU membre du tenant).
+ *  3. Stockage via l'abstraction StorageProvider (Étape 5) :
+ *     `{weddingId}/{uuid}.webp` — local par défaut (uploads/, le fichier
+ *     n'est JAMAIS servi en statique, toujours via /api/media/{id} qui
+ *     applique la politique de visibilité) ; basculable vers MinIO/S3 par
+ *     STORAGE_PROVIDER=s3 sans toucher à cette route.
  *  4. La première image uploadée devient automatiquement la couverture.
+ *  5. CSRF : double-submit vérifié par le middleware ET ici (défense en
+ *     profondeur, Étape 4).
  */
 
 const MAX_FILE_SIZE = 8 * 1024 * 1024; // 8 Mo
@@ -31,11 +36,6 @@ const ALLOWED_MIME_TYPES = new Set([
   "image/gif",
 ]);
 const MAX_DIMENSION = 1920;
-
-/** Dossier racine des fichiers média (hors public/, servi par route API). */
-function uploadsDir(weddingId: string): string {
-  return path.join(process.cwd(), "uploads", weddingId);
-}
 
 export async function GET(
   _request: Request,
@@ -73,6 +73,9 @@ export async function POST(
   { params }: { params: Promise<{ weddingId: string }> }
 ) {
   try {
+    // CSRF (double-submit) : défense en profondeur — le middleware l'a déjà
+    // vérifié ; ici on re-verrifie DANS le handler sensibile.
+    assertCsrf(request);
     const { weddingId } = await params;
     const user = await requireUser();
     await assertWeddingWrite(user.id, weddingId);
@@ -124,12 +127,15 @@ export async function POST(
       return NextResponse.json({ error: "Mariage introuvable." }, { status: 404 });
     }
 
-    // Identifiant généré AVANT l'insertion : sert aussi de nom de fichier disque
+    // Identifiant généré AVANT l'insertion : sert aussi de clé de stockage
     // (aucune entrée utilisateur dans le chemin, pas de collision).
     const mediaId = crypto.randomUUID();
-    const dir = uploadsDir(weddingId);
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(path.join(dir, `${mediaId}.webp`), processed.data);
+    const storage = getStorageProvider();
+    const url = await storage.upload(
+      processed.data,
+      `${weddingId}/${mediaId}.webp`,
+      "image/webp"
+    );
 
     const sortOrder = await db.media
       .aggregate({ where: { weddingId }, _max: { sortOrder: true } })
@@ -140,7 +146,7 @@ export async function POST(
       data: {
         id: mediaId,
         weddingId,
-        url: `/api/media/${mediaId}`,
+        url,
         fileName: path.basename(file.name).slice(0, 120) || "image.webp",
         mimeType: "image/webp",
         fileSize: processed.data.byteLength,

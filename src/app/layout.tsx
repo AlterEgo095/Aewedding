@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Cinzel, Inter, Montserrat } from "next/font/google";
 import "./globals.css";
 import { Toaster } from "@/components/ui/toaster";
+import { CsrfProvider } from "@/components/ae/csrf-provider";
 
 /* ==========================================================================
    AE WEDDINGS — Typographie (next/font, auto-hébergée, sans CLS)
@@ -80,6 +81,7 @@ export default function RootLayout({
       <body
         className={`${cinzel.variable} ${inter.variable} ${montserrat.variable} antialiased bg-background text-foreground`}
       >
+        <CsrfProvider />
         {children}
         <Toaster />
       </body>

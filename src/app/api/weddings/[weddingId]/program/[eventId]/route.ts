@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { db } from "@/lib/db";
 import { apiErrorResponse, requireUser, toProgramEventDTO } from "@/lib/api-helpers";
+import { assertCsrf } from "@/lib/csrf-guard";
 import { assertWeddingWrite } from "@/lib/tenancy";
 import { programEventUpdateSchema } from "@/lib/validators";
 
@@ -19,6 +20,7 @@ export async function PATCH(
   { params }: { params: Promise<{ weddingId: string; eventId: string }> }
 ) {
   try {
+    assertCsrf(request);
     const { weddingId, eventId } = await params;
     const user = await requireUser();
     await assertWeddingWrite(user.id, weddingId);
@@ -56,10 +58,11 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ weddingId: string; eventId: string }> }
 ) {
   try {
+    assertCsrf(request);
     const { weddingId, eventId } = await params;
     const user = await requireUser();
     await assertWeddingWrite(user.id, weddingId);

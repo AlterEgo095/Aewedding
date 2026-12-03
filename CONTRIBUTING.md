@@ -102,3 +102,8 @@ via `src/lib/realtime.ts` :
    RSVP (`/m/[slug]/invitation/[token]`), portail public `/m/[slug]`.
 3. Isolation multi-tenant : toute route API requête via les gardes de
    `src/lib/tenancy.ts` — jamais d'accès direct aux tables métier.
+4. CSRF : toute NOUVELLE route API mutante (POST/PUT/PATCH/DELETE hors
+   allowlist) appelle `assertCsrf(request)` en tête de handler — mécanisme,
+   allowlist et test via `docs/SECURITY.md` §1.
+5. Stockage : toute lecture/écriture de fichier média passe par
+   `getStorageProvider()` (`src/lib/storage/`) — jamais `fs` directement.
