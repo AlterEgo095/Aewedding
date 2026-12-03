@@ -8,6 +8,7 @@ Design *Royal Tech* — Or & Noir · Glassmorphism · Typographie Cinzel
 
 ![AE Weddings — Hero](public/images/hero-ambient.png)
 
+[![CI](https://github.com/AlterEgo095/Aewedding/actions/workflows/ci.yml/badge.svg)](https://github.com/AlterEgo095/Aewedding/actions/workflows/ci.yml)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16-black?logo=nextdotjs)](https://nextjs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![Tailwind CSS 4](https://img.shields.io/badge/Tailwind_CSS-4-06b6d4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com)

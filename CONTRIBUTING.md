@@ -39,12 +39,52 @@ miroir est synchronisé sans rien écrire (exit 1 sinon) — utilisable en CI.
 | ---------------------------- | ----------------------------------------------------------- |
 | `bun run dev`                | Serveur de développement (:3000)                             |
 | `bun run lint`               | ESLint — doit passer (exit 0) avant tout push                |
+| `bunx tsc --noEmit`          | Typecheck strict — doit passer (exit 0) avant tout push      |
+| `bun test tests/`            | Tests (runner natif Bun) — job `test` du CI. Scope `tests/` obligatoire : `bun test` nu scannerait aussi les dépôts tiers locaux (`_audit/`, git-ignoré). |
 | `bun run build`              | Build production (output standalone)                         |
 | `bun run db:push`            | Schéma → base SQLite locale (miroir)                         |
 | `bun run db:sync-sqlite`     | Régénère `schema.sqlite.prisma` depuis le canonique          |
 | `bun run db:migrate`         | Migration PostgreSQL (dev)                                   |
 | `bun run db:migrate:deploy`  | Applique les migrations PostgreSQL (production)              |
 | `bun run db:migrate:from-sqlite` | Import des données SQLite → PostgreSQL                   |
+| `bun audit --audit-level=critical` | Audit supply-chain — bloque sur toute vulnérabilité critique |
+
+## Pipeline CI (`.github/workflows/ci.yml`)
+
+Cinq jobs séquentiels s'exécutent sur chaque push vers `main` (et vers
+`ci-setup` pour la validation pré-merge) et sur chaque PR vers `main` :
+
+| Job            | Contenu                                                                 |
+| -------------- | ----------------------------------------------------------------------- |
+| `validate`     | `bun install --frozen-lockfile` → `prisma generate` (miroir SQLite) → `tsc --noEmit` → `lint` → `db:sync-sqlite --check` → audit (`critical` bloquant, rapport `high`) |
+| `test`         | `bun test`                                                              |
+| `build`        | `next build` production (miroir SQLite, `DATABASE_URL=file:./ci-build.db`) |
+| `migrate-check`| `prisma migrate deploy` + détection de drift sur PostgreSQL 16 réel (service CI) |
+| `security`     | TruffleHog — secrets vérifiés (historique git complet)                  |
+
+## Protections de branche recommandées (GitHub)
+
+À configurer une fois le premier run CI vert —
+**Settings → Branches → Add branch ruleset** sur `main` :
+
+1. **Restrict pushes** : push direct interdit sur `main` (tout changement
+   passe par une branche + Pull Request).
+2. **Required status checks** — les cinq checks ci-dessus doivent être
+   verts avant merge :
+   - `Validate (generate · tsc · lint · sync · audit)`
+   - `Test (bun test)`
+   - `Build (next build · standalone)`
+   - `Migrate check (PostgreSQL 16 réel)`
+   - `Security (TruffleHog)`
+3. **Require a pull request before merging** — 1 approbation minimum.
+4. **Require linear history** — pas de merge commit : rebase/squash
+   uniquement (l'historique reste lisible pour `git bisect` et les audits).
+5. Recommandé : *Require branches to be up to date before merging* (le PR
+   doit être rebasé sur `main` avant le merge — évite les surprises de drift).
+
+Tant que ces règles ne sont pas actives, la discipline manuelle s'applique :
+**ne jamais pousser directement sur `main`** ; passer par une branche et un
+PR dont tous les checks sont verts.
 
 ## Temps réel (Socket.IO)
 

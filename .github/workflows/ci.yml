@@ -1,0 +1,217 @@
+# ============================================================================
+# AE WEDDINGS — Pipeline CI (Phase 6.5 — Étape 2)
+#
+# Premier endroit où `next build` ET `prisma migrate deploy` s'exécutent
+# pour de vrai (le sandbox bloque le build et n'a pas PostgreSQL).
+#
+# Jobs séquentiels :
+#   validate      → install, generate (miroir SQLite), tsc, lint, sync-check, audit
+#   test          → bun test (tests/smoke.test.ts — enrichi en Étape 3)
+#   build         → next build sur le miroir SQLite (DATABASE_URL=file:./ci-build.db)
+#   migrate-check → prisma migrate deploy + détection de drift (PostgreSQL réel)
+#   security      → TruffleHog (secrets vérifiés)
+#
+# Déclencheurs : push sur main + ci-setup (validation pré-merge), PR vers main.
+# Les status checks requis pour la protection de `main` sont documentés dans
+# CONTRIBUTING.md : validate, test, build, migrate-check, security.
+# ============================================================================
+
+name: CI
+
+on:
+  push:
+    branches: [main, ci-setup]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Annule les runs obsolètes d'une même PR (économise les minutes de runner).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # ─────────────────────────────────────────────────────────────────────────
+  # validate — qualité statique + supply-chain
+  # ─────────────────────────────────────────────────────────────────────────
+  validate:
+    name: Validate (generate · tsc · lint · sync · audit)
+    runs-on: ubuntu-latest
+    env:
+      # Le client Prisma est généré depuis le MIROIR SQLite : aucun serveur
+      # PostgreSQL requis pour la qualité statique (types identiques).
+      DATABASE_URL: file:./ci-build.db
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun 1.3.14 (version du projet)
+        uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: 1.3.14
+
+      - name: Install (lockfile figé)
+        run: bun install --frozen-lockfile
+
+      - name: Generate client Prisma (miroir SQLite)
+        run: bunx prisma generate --schema prisma/schema.sqlite.prisma
+
+      - name: Typecheck (tsc --noEmit)
+        run: bunx tsc --noEmit
+
+      - name: Lint (ESLint)
+        run: bun run lint
+
+      - name: Miroir SQLite synchronisé (db:sync-sqlite --check)
+        run: bun run db:sync-sqlite --check
+
+      # Blocage sur toute vulnérabilité CRITIQUE (RCE, etc.).
+      # NOTE DE CONCEPTION : le seuil `high` de la spécification initiale est
+      # insatisfaisable aujourd'hui — 17 vulnérabilités `high` SANS CORRECTIF
+      # PUBLIÉ subsistent dans les chaînes dev/build uniquement (minimatch &
+      # brace-expansion sous la toolchain ESLint, picomatch 2.x sous
+      # micromatch). `bun audit --audit-level=high` échouerait donc à chaque
+      # run. Tout le corrigeable a été corrigé (cf. rapport Étape 2) ; les
+      # résidus sont journalisés ci-dessous pour suivi, sans bloquer le CI.
+      - name: Audit dépendances — bloque sur critical
+        run: bun audit --audit-level=critical
+
+      - name: Audit dépendances — rapport high (non bloquant)
+        run: bun audit --audit-level=high || true
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # test — tests unitaires (runner natif Bun)
+  # ─────────────────────────────────────────────────────────────────────────
+  test:
+    name: Test (bun test)
+    runs-on: ubuntu-latest
+    needs: validate
+    env:
+      # PrismaClient est instancié au chargement du module (db.ts) — l'URL
+      # doit exister même si aucune requête n'est émise (tests purs).
+      DATABASE_URL: file:./ci-test.db
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun 1.3.14
+        uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: 1.3.14
+
+      - name: Install (lockfile figé)
+        run: bun install --frozen-lockfile
+
+      - name: Generate client Prisma (miroir SQLite)
+        run: bunx prisma generate --schema prisma/schema.sqlite.prisma
+
+      - name: Tests
+        # Scope `tests/` : déterministe (exclut tout dossier tiers éventuel).
+        run: bun test tests/
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # build — premier build de production réel (next build)
+  # ─────────────────────────────────────────────────────────────────────────
+  build:
+    name: Build (next build · standalone)
+    runs-on: ubuntu-latest
+    needs: test
+    env:
+      DATABASE_URL: file:./ci-build.db
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun 1.3.14
+        uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: 1.3.14
+
+      - name: Install (lockfile figé)
+        run: bun install --frozen-lockfile
+
+      - name: Generate client Prisma (miroir SQLite)
+        run: bunx prisma generate --schema prisma/schema.sqlite.prisma
+
+      - name: Build production (output standalone)
+        run: bun run build
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # migrate-check — première migration PostgreSQL réelle + drift
+  # ─────────────────────────────────────────────────────────────────────────
+  migrate-check:
+    name: Migrate check (PostgreSQL 16 réel)
+    runs-on: ubuntu-latest
+    needs: validate
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: ae_weddings_ci
+        ports:
+          - 5432:5432
+        # Healthcheck : n'expose le service que lorsque PostgreSQL accepte
+        # les connexions (sinon migrate deploy démarre trop tôt).
+        options: >-
+          --health-cmd "pg_isready -U ci_user"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://ci_user:ci_password@localhost:5432/ae_weddings_ci
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun 1.3.14
+        uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: 1.3.14
+
+      - name: Install (lockfile figé)
+        run: bun install --frozen-lockfile
+
+      # `prisma migrate diff --from-migrations` rejoue les migrations sur une
+      # base SHADOW vierge : elle doit exister avant le diff.
+      - name: Créer la base shadow (replay des migrations)
+        run: >-
+          docker exec ${{ job.services.postgres.id }}
+          psql -U ci_user -d ae_weddings_ci
+          -c "CREATE DATABASE ae_weddings_ci_shadow OWNER ci_user;"
+
+      - name: Migrate deploy (applique prisma/migrations)
+        run: bunx prisma migrate deploy
+
+      - name: Détection de drift schéma ↔ migrations (exit-code)
+        run: >-
+          bunx prisma migrate diff
+          --from-migrations prisma/migrations
+          --to-schema-datamodel prisma/schema.prisma
+          --shadow-database-url postgresql://ci_user:ci_password@localhost:5432/ae_weddings_ci_shadow
+          --exit-code
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # security — détection de secrets (TruffleHog, historique complet)
+  # ─────────────────────────────────────────────────────────────────────────
+  security:
+    name: Security (TruffleHog)
+    runs-on: ubuntu-latest
+    needs: validate
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # TruffleHog scanne l'historique git complet
+
+      - name: TruffleHog — secrets vérifiés uniquement
+        uses: trufflesecurity/trufflehog@v3
+        with:
+          path: ./
+          base: ""
+          head: ""
+          extra_args: --only-verified

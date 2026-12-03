@@ -35,14 +35,16 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   /**
    * AE WEDDINGS — fraîcheur des données du dashboard :
-   * les layouts (sidebar = liste des mariages) doivent être re-rendus
-   * à chaque navigation client. Sans cela, le Router Cache sert un
-   * payload périmé après la création d'un mariage (compteur à 0).
+   * les layouts (sidebar = liste des mariages) doivent être re-rendus à
+   * chaque navigation client. Sans cela, le Router Cache sert un payload
+   * périmé après la création d'un mariage (compteur à 0).
+   * NB (next 16.5+) : staleTimes.static a un minimum de 30 s — la fraîcheur
+   * des pages DYNAMIQUES (dynamic: 0) reste le levier principal.
    */
   experimental: {
     staleTimes: {
       dynamic: 0,
-      static: 0,
+      static: 30,
     },
   },
 };
