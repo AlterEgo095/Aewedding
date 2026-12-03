@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import {
+  Armchair,
   CalendarDays,
   Heart,
   Images,
@@ -22,6 +23,7 @@ import { GuestsPanel } from "@/components/dashboard/guests-panel";
 import { GalleryManager } from "@/components/manager/gallery-manager";
 import { ProgramManager } from "@/components/manager/program-manager";
 import { PublishPanel } from "@/components/manager/publish-panel";
+import { SeatingManager } from "@/components/manager/seating-manager";
 import { SettingsForm } from "@/components/manager/settings-form";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
@@ -29,7 +31,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
  * AE WEDDINGS — Espace Gestionnaire (client)
  *
  * Conteneur à onglets du périmètre d'un mariage :
- * Paramètres · Galerie · Programme · Invités · Publication.
+ * Paramètres · Galerie · Programme · Invités · Plan de table · Publication.
  * Chaque onglet reçoit sa tranche d'état et notifie le conteneur via des
  * callbacks — source unique de vérité, pas de divergences entre onglets
  * (ex. la couverture est partagée entre Galerie et Publication).
@@ -65,6 +67,7 @@ export function ManagerWorkspace({
   const [guests, setGuests] = React.useState(initial.guests);
   const [media, setMedia] = React.useState(initial.media);
   const [program, setProgram] = React.useState(initial.program);
+  const [tables, setTables] = React.useState(initial.tables);
 
   // Miroir synchrone de `media` : permet à handleCoverChange de résoudre
   // l'URL même pendant une boucle d'uploads (les props sont en avance de phase).
@@ -97,6 +100,10 @@ export function ManagerWorkspace({
 
   const handleGuestsChange = React.useCallback((next: ManagerSnapshot["guests"]) => {
     setGuests(next);
+  }, []);
+
+  const handleTablesChange = React.useCallback((next: ManagerSnapshot["tables"]) => {
+    setTables(next);
   }, []);
 
   const dateLabel = formatLongDate(wedding.date);
@@ -193,6 +200,10 @@ export function ManagerWorkspace({
             <Users aria-hidden className="size-3.5" />
             Invités · {guests.length}
           </TabsTrigger>
+          <TabsTrigger value="seating" className={TAB_TRIGGER_CLASS}>
+            <Armchair aria-hidden className="size-3.5" />
+            Plan de table · {tables.length}
+          </TabsTrigger>
           <TabsTrigger value="publish" className={TAB_TRIGGER_CLASS}>
             <Rocket aria-hidden className="size-3.5" />
             Publication
@@ -223,7 +234,24 @@ export function ManagerWorkspace({
         </TabsContent>
 
         <TabsContent value="guests" className="mt-6 outline-none">
-          <GuestsPanel wedding={wedding} guests={guests} onGuestsChange={handleGuestsChange} />
+          <GuestsPanel
+            wedding={wedding}
+            guests={guests}
+            tables={tables}
+            canWrite={canWrite}
+            onGuestsChange={handleGuestsChange}
+          />
+        </TabsContent>
+
+        <TabsContent value="seating" className="mt-6 outline-none">
+          <SeatingManager
+            weddingId={wedding.id}
+            guests={guests}
+            tables={tables}
+            canWrite={canWrite}
+            onGuestsChange={handleGuestsChange}
+            onTablesChange={handleTablesChange}
+          />
         </TabsContent>
 
         <TabsContent value="publish" className="mt-6 outline-none">

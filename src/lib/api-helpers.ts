@@ -11,6 +11,7 @@ import type {
   InvitationDTO,
   MediaDTO,
   ProgramEventDTO,
+  TableDTO,
   WeddingDTO,
   WeddingSnapshot,
 } from "@/lib/types";
@@ -175,6 +176,26 @@ export function toGuestDTO(g: {
     guestToken: g.guestToken,
     emailSentAt: g.emailSentAt ? g.emailSentAt.toISOString() : null,
     createdAt: g.createdAt.toISOString(),
+  };
+}
+
+export function toTableDTO(t: {
+  id: string;
+  number: number;
+  label: string | null;
+  capacity: number;
+  sortOrder: number;
+  createdAt: Date;
+  updatedAt: Date;
+}): TableDTO {
+  return {
+    id: t.id,
+    number: t.number,
+    label: t.label,
+    capacity: t.capacity,
+    sortOrder: t.sortOrder,
+    createdAt: t.createdAt.toISOString(),
+    updatedAt: t.updatedAt.toISOString(),
   };
 }
 

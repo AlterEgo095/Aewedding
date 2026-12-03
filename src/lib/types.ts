@@ -98,12 +98,29 @@ export type ProgramEventDTO = {
   updatedAt: string;
 };
 
+/**
+ * Table de réception du plan de table (Phase 7 — Organisation & Pilotage).
+ * `number` est unique par mariage et référencé logiquement par
+ * Guest.tableNumber (aucun FK : un invité peut rester non placé).
+ */
+export type TableDTO = {
+  id: string;
+  number: number;
+  label: string | null;
+  capacity: number;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
 /** État complet de l'Espace Gestionnaire (page /dashboard/[weddingId]). */
 export type ManagerSnapshot = {
   wedding: WeddingDTO;
   guests: GuestDTO[];
   media: MediaDTO[];
   program: ProgramEventDTO[];
+  /** Plan de table (Phase 7) — tables de réception du mariage. */
+  tables: TableDTO[];
 };
 
 export type GuestDTO = {
@@ -156,6 +173,52 @@ export type CreateWeddingInput = {
 
 export type AddGuestsInput = {
   guests: { name: string; email?: string | null }[];
+};
+
+/* ------------------------------------------------------------------ */
+/* Phase 7 — Organisation & Pilotage : plan de table, import/export     */
+/* ------------------------------------------------------------------ */
+
+/** Édition d'un invité (table, régime, identité, RSVP) via PATCH. */
+export type UpdateGuestInput = {
+  name?: string;
+  email?: string | null;
+  rsvpStatus?: GuestDTO["rsvpStatus"];
+  /** Numéro de table existant du mariage, ou null pour libérer l'invité. */
+  tableNumber?: number | null;
+  dietaryReqs?: string | null;
+};
+
+/** Import CSV d'invités — parsing client, validation serveur (max 200). */
+export type ImportGuestsInput = {
+  guests: {
+    name: string;
+    email?: string | null;
+    tableNumber?: number | null;
+    dietaryReqs?: string | null;
+  }[];
+};
+
+export type ImportGuestsResponse = {
+  /** Liste complète à jour du tenant (facilite la synchronisation UI). */
+  guests: GuestDTO[];
+  /** Nombre d'invités réellement créés. */
+  created: number;
+  /** Doublons ignorés (nom normalisé déjà présent) — accorde l'UI au serveur. */
+  skipped: { name: string }[];
+};
+
+/** Création d'une table de réception (numéro auto si omis). */
+export type CreateWeddingTableInput = {
+  number?: number;
+  label?: string | null;
+  capacity?: number;
+};
+
+export type UpdateWeddingTableInput = {
+  number?: number;
+  label?: string | null;
+  capacity?: number;
 };
 
 export type ChatResponse = {

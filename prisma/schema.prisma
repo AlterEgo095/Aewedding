@@ -122,6 +122,7 @@ model Wedding {
   aiMessages  AiMessage[]
   media       Media[]
   program     ProgramEvent[]
+  tables      WeddingTable[]
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -191,8 +192,36 @@ model ProgramEvent {
   @@map("program")
 }
 
+/// Tables de réception du plan de table (Phase 7 — Organisation & Pilotage).
+/// Un invité placé porte tableNumber = WeddingTable.number : la correspondance
+/// est vérifiée APPLICATIVEMENT (route PATCH invité + suppression d'une table
+/// qui libère ses invités) — aucun FK, un invité reste libre d'être non placé.
+model WeddingTable {
+  id        String  @id @default(cuid())
+  weddingId String  @map("wedding_id")
+  wedding   Wedding @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  /// Numéro affiché de la table (unique par mariage, ex. 1, 2, 3…).
+  number    Int
+  /// Libellé optionnel (ex. "Table d'honneur", "Côté famille Martin").
+  label     String?
+  /// Places assises prévues (utilisé par la barre de remplissage).
+  capacity  Int     @default(8)
+  /// Ordre d'affichage dans le plan de table.
+  sortOrder Int     @default(0)
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([weddingId, number])
+  @@index([weddingId])
+  @@map("wedding_tables")
+}
+
 /// Invités d'un mariage (scopés par wedding_id). Le guest_token permet le RSVP
 /// sans compte ; il est toujours vérifié conjointement avec le slug du mariage.
+/// tableNumber référence LOGIQUEMENT WeddingTable.number (pas de FK : un invité
+/// peut rester non placé) — la route PATCH d'invité vérifie l'existence de la
+/// table dans le tenant avant toute écriture.
 model Guest {
   id          String    @id @default(cuid())
   weddingId   String    @map("wedding_id")

@@ -46,6 +46,7 @@ Génération 2 de la plateforme — administration complète + diffusion publiqu
 | 7 | **Site public** `/m/[slug]` : hero photo + compte à rebours, WhatsApp flottant, timeline du programme, carte Google Maps, galerie Masonry + visionneuse | ✅ |
 | 8 | **Recherche d'invitation** : `findGuestByName` insensible aux accents + invitation personnelle `/m/[slug]/invitation/[token]` (RSVP), bloc de recherche sur le site public | ✅ |
 | 9 | **Studio IA** `/manager/[weddingId]/ai-studio` : vue scindée chat streamé (SSE, tokens réels) + aperçu live (site public / invitation), 6 outils agent, emails **Resend** (Or & Noir), préparation VPS (Dockerfile, PM2, Nginx) | ✅ |
+| 10 | **Organisation & Pilotage** : plan de table interactif (tables, capacité, remplissage, déplacement des invités), import/export CSV d'invités (prévisualisation + déduplication), statistiques RSVP (taux de réponse, régimes alimentaires), suppression d'invité | ✅ |
 
 ## Architecture
 
@@ -99,6 +100,31 @@ public. La correspondance est insensible à la casse et aux accents
 (normalisation NFD), l'API est en `POST` (noms jamais dans les URL ni les
 logs), rate-limitée strictement par IP (6/min) et ne renvoie que le nom +
 l'URL d'invitation — jamais d'email, de statut RSVP ou de numéro de table.
+
+### Plan de table & import/export (Phase 10)
+
+Nouvel onglet « Plan de table » de l'Espace Gestionnaire :
+
+- **Modèle `WeddingTable`** : numéro unique par mariage (`@@unique([weddingId, number])`),
+  libellé, capacité (1–30), ordre d'affichage. `Guest.tableNumber` référence
+  **logiquement** le numéro (pas de FK : un invité peut rester non placé) — la
+  contrainte est vérifiée applicativement dans la route PATCH d'invité et la
+  suppression d'une table **libère ses invités en transaction** (jamais les autres).
+- **UI** : cartes de tables avec barre de remplissage or (alerte de dépassement),
+  déplacement des invités par sélecteur (placé ↔ non placé), panneau latéral des
+  invités restants, invitation déclinée grisée (pas besoin de place).
+- **Import CSV** : fichier analysé côté client (séparateur `,`/`;` auto, en-têtes
+  reconnus : nom, email, table, régime), prévisualisation avec drapeaux
+  « doublon » / « table inconnue » (exclue), revalidation stricte côté serveur
+  (`importGuestsSchema`, 200 max) + déduplication défensive par nom normalisé
+  (`normalizeName` — accents, casse, espaces).
+- **Export CSV** : `GET /api/weddings/[id]/guests/export` — fichier
+  `invites-{slug}.csv` (séparateur `;`, BOM UTF-8 Excel FR) : nom, email, RSVP,
+  table, régime, lien d'invitation personnel, dates. Protégé par la session
+  (`assertWeddingRead`) — jamais public.
+- **Statistiques RSVP** : taux de réponse (barre de progression), répartition
+  confirmés / peut-être / en attente / déclinés, note traiteur (régimes
+  alimentaires listés par invité), suppression d'invité avec confirmation.
 
 ### Studio IA — `/manager/[weddingId]/ai-studio` (Phase 9 / Génération 3)
 
@@ -191,6 +217,9 @@ La suite Vitest (`bun run test`) est exécutée en CI (job `test`) :
 | ----- | --------- |
 | `tests/smoke.test.ts` | Imports du graph de modules complet (tenancy → auth → db → Prisma) + invariants purs |
 | `tests/tenancy/` | **4 cas d'isolation multi-tenant** : accès tenant (403 cross-tenant, bypass super_admin), hiérarchie des rôles (observer exclu des écritures), portail public (brouillon/suspendu invisibles), tokens d'invitation (anti-énumération inter-tenants) |
+| `tests/csrf/` | 17 cas : POST sans token refusé, token invalide/expiré, GET exempté |
+| `tests/storage/` | 14 cas de non-régression : providers Local/S3, factory, routes media |
+| `tests/tables/` | **28 cas plan de table (Phase 10)** : isolation cross-tenant (403, résolution `(id, weddingId)`), unicité `(weddingId, number)` (P2002), numéro auto = max+1, DELETE en transaction libère SEULEMENT les invités de la table, garde `tableNumber` inconnue, déduplication import par `normalizeName`, bornes des schémas Zod, portée tenant de l'export CSV |
 
 Les suites d'isolation s'exécutent sur une base SQLite dédiée créée par `tests/setup.ts`
 (schéma identique au miroir de production, données recréées par test).

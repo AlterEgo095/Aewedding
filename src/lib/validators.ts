@@ -70,6 +70,130 @@ export const addGuestsSchema = z.object({
     .max(50, "Maximum 50 invités par requête."),
 });
 
+/* ------------------------------------------------------------------ */
+/* Phase 7 — Organisation & Pilotage : plan de table, import/export     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Édition d'un invité via PATCH (plan de table, régime, identité, RSVP).
+ * Tous les champs sont optionnels — au moins un requis (refine).
+ * `tableNumber` doit référencer une table EXISTANTE du tenant : la vérification
+ * d'existence est faite dans la route (contrainte applicative, pas de FK).
+ */
+export const guestUpdateSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, "Le nom de l'invité est requis.")
+      .max(80, "Le nom ne peut pas dépasser 80 caractères.")
+      .optional(),
+    email: z.email("Adresse email invalide.").max(160).nullable().optional(),
+    rsvpStatus: z
+      .enum(["pending", "confirmed", "declined", "maybe"], {
+        message: "Statut RSVP invalide.",
+      })
+      .optional(),
+    tableNumber: z
+      .number("Le numéro de table doit être un nombre.")
+      .int()
+      .min(1, "Le numéro de table doit être au moins 1.")
+      .max(999, "Le numéro de table ne peut pas dépasser 999.")
+      .nullable()
+      .optional(),
+    dietaryReqs: z
+      .string()
+      .trim()
+      .max(400, "Le régime ne peut pas dépasser 400 caractères.")
+      .nullable()
+      .optional(),
+  })
+  .refine((data) => Object.keys(data).length > 0, {
+    message: "Aucune modification fournie.",
+  });
+
+/**
+ * Import CSV d'invités — le parsing du fichier est fait côté client
+ * (aperçu, détection de doublons), la validation reste STRICTE côté serveur.
+ * 200 invités max par import (au-delà : renvoyer plusieurs lots).
+ */
+export const importGuestsSchema = z.object({
+  guests: z
+    .array(
+      z.object({
+        name: z
+          .string()
+          .trim()
+          .min(1, "Le nom de l'invité est requis.")
+          .max(80, "Le nom ne peut pas dépasser 80 caractères."),
+        email: z.email("Adresse email invalide.").max(160).nullable().optional(),
+        tableNumber: z
+          .number()
+          .int()
+          .min(1, "Numéro de table invalide.")
+          .max(999, "Numéro de table invalide.")
+          .nullable()
+          .optional(),
+        dietaryReqs: z
+          .string()
+          .trim()
+          .max(200, "Le régime ne peut pas dépasser 200 caractères.")
+          .nullable()
+          .optional(),
+      })
+    )
+    .min(1, "Fournissez au moins un invité.")
+    .max(200, "Maximum 200 invités par import."),
+});
+
+/** Création d'une table de réception (numéro auto = max+1 si omis). */
+export const createTableSchema = z.object({
+  number: z
+    .number("Le numéro de table doit être un nombre.")
+    .int()
+    .min(1, "Le numéro de table doit être au moins 1.")
+    .max(999, "Le numéro de table ne peut pas dépasser 999.")
+    .optional(),
+  label: z
+    .string()
+    .trim()
+    .max(60, "Le libellé ne peut pas dépasser 60 caractères.")
+    .nullable()
+    .optional(),
+  capacity: z
+    .number("La capacité doit être un nombre.")
+    .int()
+    .min(1, "La capacité doit être au moins 1 place.")
+    .max(30, "La capacité ne peut pas dépasser 30 places.")
+    .optional(),
+});
+
+/** Édition d'une table de réception via PATCH (au moins un champ). */
+export const updateTableSchema = z
+  .object({
+    number: z
+      .number("Le numéro de table doit être un nombre.")
+      .int()
+      .min(1, "Le numéro de table doit être au moins 1.")
+      .max(999, "Le numéro de table ne peut pas dépasser 999.")
+      .optional(),
+    label: z
+      .string()
+      .trim()
+      .max(60, "Le libellé ne peut pas dépasser 60 caractères.")
+      .nullable()
+      .optional(),
+    capacity: z
+      .number("La capacité doit être un nombre.")
+      .int()
+      .min(1, "La capacité doit être au moins 1 place.")
+      .max(30, "La capacité ne peut pas dépasser 30 places.")
+      .optional(),
+  })
+  .refine((data) => Object.keys(data).length > 0, {
+    message: "Aucune modification fournie.",
+  });
+
 /** Message envoyé à l'agent IA. */
 export const chatMessageSchema = z.object({
   message: z

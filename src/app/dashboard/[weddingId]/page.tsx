@@ -7,6 +7,7 @@ import {
   toGuestDTO,
   toMediaDTO,
   toProgramEventDTO,
+  toTableDTO,
   toWeddingDTO,
 } from "@/lib/api-helpers";
 import { assertWeddingAccess } from "@/lib/tenancy";
@@ -47,7 +48,7 @@ export default async function WeddingManagerPage({
     notFound();
   }
 
-  const [wedding, guests, media, program] = await Promise.all([
+  const [wedding, guests, media, program, tables] = await Promise.all([
     db.wedding.findUnique({
       where: { id: weddingId },
       include: { coverMedia: true },
@@ -60,6 +61,11 @@ export default async function WeddingManagerPage({
     db.programEvent.findMany({
       where: { weddingId },
       orderBy: [{ time: "asc" }, { sortOrder: "asc" }],
+    }),
+    // Plan de table (Phase 7) — tri par numéro affiché.
+    db.weddingTable.findMany({
+      where: { weddingId },
+      orderBy: [{ number: "asc" }],
     }),
   ]);
 
@@ -79,6 +85,7 @@ export default async function WeddingManagerPage({
     guests: guests.map(toGuestDTO),
     media: media.map((m) => toMediaDTO(m, m.id === wedding.coverMediaId)),
     program: program.map(toProgramEventDTO),
+    tables: tables.map(toTableDTO),
   };
 
   return (

@@ -3,17 +3,36 @@
 import * as React from "react";
 import {
   Copy,
+  Download,
+  FileUp,
   Loader2,
   MailCheck,
+  Trash2,
   UserPlus,
   Users,
+  UtensilsCrossed,
 } from "lucide-react";
 
-import type { GuestDTO, WeddingDTO } from "@/lib/types";
+import type {
+  GuestDTO,
+  ImportGuestsResponse,
+  TableDTO,
+  WeddingDTO,
+} from "@/lib/types";
 import { useToast } from "@/hooks/use-toast";
 import { AeBadge } from "@/components/ae/ae-badge";
 import { AeButton } from "@/components/ae/ae-button";
-import { AeTextarea } from "@/components/ae/ae-input";
+import { AeInput, AeTextarea } from "@/components/ae/ae-input";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import {
   Dialog,
   DialogContent,
@@ -23,11 +42,13 @@ import {
 } from "@/components/ui/dialog";
 
 /**
- * AE WEDDINGS — Panneau des invités
+ * AE WEDDINGS — Panneau des invités (Phase 7 — Organisation & Pilotage)
  *
- * Statistiques RSVP, liste scrollable avec lien personnel copiable
- * (portail invité par token, actif en Phase 4) et ajout manuel en masse
- * ("Nom, email" par ligne) en complément de l'outil IA addGuestsBulk.
+ * Statistiques RSVP enrichies (taux de réponse, régimes pour le traiteur),
+ * ajout manuel en masse, IMPORT CSV (fichier analysé côté client avec
+ * prévisualisation + détection de doublons, revalidation stricte côté
+ * serveur), EXPORT CSV (liste + liens d'invitation) et suppression
+ * individuelle. Le plan de table vit dans l'onglet « Plan de table ».
  */
 
 const RSVP_META: Record<GuestDTO["rsvpStatus"], { label: string; variant: "gold" | "solid" | "outline" | "muted" }> = {
@@ -37,32 +58,174 @@ const RSVP_META: Record<GuestDTO["rsvpStatus"], { label: string; variant: "gold"
   declined: { label: "Décliné", variant: "muted" },
 };
 
-/** Analyse un bloc texte "Nom, email" (une ligne = un invité). */
-function parseGuestLines(text: string): { name: string; email?: string }[] {
-  const EMAIL_RE = /[^\s@]+@[^\s@]+\.[^\s@]+/;
-  return text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const [namePart, ...rest] = line.split(/[,;\t]/);
-      const name = (namePart ?? "").trim();
-      const emailCandidate = rest.join(" ").trim();
-      return {
-        name,
-        email: EMAIL_RE.test(emailCandidate) ? emailCandidate : undefined,
-      };
-    })
-    .filter((guest) => guest.name.length > 0);
+const DIALOG_CLASS =
+  "glass gap-0 overflow-hidden rounded-3xl border-gold/30 bg-[#0b0b0d]/95 p-0 shadow-[0_24px_80px_rgba(0,0,0,0.7)] sm:max-w-md [&>button]:rounded-full [&>button]:border [&>button]:border-gold/30 [&>button]:bg-gold/10 [&>button]:text-gold-light";
+
+const EMAIL_RE = /[^\s@]+@[^\s@]+\.[^\s@]+/;
+
+/**
+ * Normalisation locale (miroir de normalizeName côté serveur, sans import du
+ * module tenancy — celui-ci tire le client Prisma dans le bundle client).
+ */
+function normalizeLocal(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Ligne analysée du CSV d'import — avec motif d'exclusion éventuel. */
+type ParsedRow = {
+  name: string;
+  email: string | null;
+  tableNumber: number | null;
+  dietaryReqs: string | null;
+  /** Présent déjà dans la liste (le serveur le sautera). */
+  duplicate: boolean;
+  /** Table inconnue du plan → ligne exclue de l'envoi. */
+  invalidTable: boolean;
+};
+
+/** Découpe une ligne CSV en cellules (gère les guillemets simples/doubles). */
+function splitCsvLine(line: string, separator: string): string[] {
+  const cells: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+    if (char === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (char === separator && !inQuotes) {
+      cells.push(current.trim());
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+const HEADER_ALIASES: Record<string, "name" | "email" | "table" | "dietary"> = {
+  nom: "name",
+  name: "name",
+  "nom complet": "name",
+  invite: "name",
+  invité: "name",
+  email: "email",
+  mail: "email",
+  "adresse email": "email",
+  courriel: "email",
+  table: "table",
+  "no table": "table",
+  "n° table": "table",
+  "numero de table": "table",
+  "numéro de table": "table",
+  regime: "dietary",
+  régime: "dietary",
+  "regime alimentaire": "dietary",
+  "régime alimentaire": "dietary",
+  allergies: "dietary",
+};
+
+/**
+ * Analyse un CSV d'invités. En-têtes reconnus (nom, email, table, régime) ;
+ * sans en-tête reconnu : colonne 1 = nom, 2 = email, 3 = table, 4 = régime.
+ */
+function parseCsv(text: string, knownTables: Set<number>): ParsedRow[] {
+  const lines = text
+    .replace(/^\uFEFF/, "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return [];
+
+  // Séparateur : celui qui apparaît le plus dans la 1re ligne.
+  const first = lines[0];
+  const separator = (first.match(/;/g)?.length ?? 0) >= (first.match(/,/g)?.length ?? 0) ? ";" : ",";
+
+  const headerCells = splitCsvLine(first, separator).map((c) =>
+    normalizeLocal(c.replace(/"/g, ""))
+  );
+  const hasHeader = headerCells.some((c) => HEADER_ALIASES[c] !== undefined);
+
+  let columns: (("name" | "email" | "table" | "dietary") | null)[] | null = null;
+  if (hasHeader) {
+    columns = headerCells.map((c) => HEADER_ALIASES[c] ?? null);
+    lines.shift();
+  }
+
+  const rows: ParsedRow[] = [];
+  for (const line of lines) {
+    const cells = splitCsvLine(line, separator);
+    let name = "";
+    let email: string | null = null;
+    let tableNumber: number | null = null;
+    let dietaryReqs: string | null = null;
+
+    if (columns) {
+      for (let i = 0; i < cells.length; i++) {
+        const col = columns[i];
+        const value = cells[i] ?? "";
+        if (col === "name") name = value;
+        else if (col === "email" && EMAIL_RE.test(value)) email = value.toLowerCase();
+        else if (col === "table") {
+          const n = Number.parseInt(value, 10);
+          if (Number.isInteger(n) && n >= 1) tableNumber = n;
+        } else if (col === "dietary" && value) dietaryReqs = value;
+      }
+    } else {
+      // Positionnel : nom, email, table, régime.
+      name = cells[0] ?? "";
+      const emailCandidate = cells[1] ?? "";
+      if (EMAIL_RE.test(emailCandidate)) email = emailCandidate.toLowerCase();
+      const tableCandidate = Number.parseInt(cells[2] ?? "", 10);
+      if (Number.isInteger(tableCandidate) && tableCandidate >= 1) tableNumber = tableCandidate;
+      dietaryReqs = (cells[3] ?? "") || null;
+    }
+
+    name = name.replace(/"/g, "").trim();
+    if (name.length === 0) continue;
+    rows.push({
+      name: name.slice(0, 80),
+      email,
+      tableNumber,
+      dietaryReqs: dietaryReqs ? dietaryReqs.slice(0, 200) : null,
+      duplicate: false, // calculé après
+      invalidTable: tableNumber !== null && !knownTables.has(tableNumber),
+    });
+  }
+
+  // Détection des doublons : contre le lot lui-même (hors lignes exclues).
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const key = normalizeLocal(row.name);
+    row.duplicate = seen.has(key) && !row.invalidTable;
+    if (!row.invalidTable) seen.add(key);
+  }
+  return rows;
 }
 
 export function GuestsPanel({
   wedding,
   guests,
+  tables,
+  canWrite,
   onGuestsChange,
 }: {
   wedding: WeddingDTO;
   guests: GuestDTO[];
+  /** Plan de table (Phase 7) — pour valider les tables du CSV côté client. */
+  tables: TableDTO[];
+  /** false pour un observer : écritures (import, suppression) masquées. */
+  canWrite: boolean;
   onGuestsChange: (guests: GuestDTO[]) => void;
 }) {
   const { toast } = useToast();
@@ -71,13 +234,33 @@ export function GuestsPanel({
   const [bulkError, setBulkError] = React.useState<string | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
 
+  // Import CSV
+  const [importOpen, setImportOpen] = React.useState(false);
+  const [importRows, setImportRows] = React.useState<ParsedRow[] | null>(null);
+  const [importFileName, setImportFileName] = React.useState<string | null>(null);
+  const [importError, setImportError] = React.useState<string | null>(null);
+  const [importing, setImporting] = React.useState(false);
+
+  // Suppression d'invité
+  const [deleteTarget, setDeleteTarget] = React.useState<GuestDTO | null>(null);
+  const [deleting, setDeleting] = React.useState(false);
+
   const stats = React.useMemo(() => {
     const confirmed = guests.filter((g) => g.rsvpStatus === "confirmed").length;
     const pending = guests.filter((g) => g.rsvpStatus === "pending").length;
     const declined = guests.filter((g) => g.rsvpStatus === "declined").length;
+    const maybe = guests.filter((g) => g.rsvpStatus === "maybe").length;
     const emailed = guests.filter((g) => g.emailSentAt).length;
-    return { confirmed, pending, declined, emailed };
+    const answered = guests.length - pending;
+    const rate = guests.length === 0 ? 0 : Math.round((answered / guests.length) * 100);
+    const dietary = guests.filter((g) => (g.dietaryReqs ?? "").trim().length > 0);
+    return { confirmed, pending, declined, maybe, emailed, answered, rate, dietary };
   }, [guests]);
+
+  const knownTables = React.useMemo(
+    () => new Set(tables.map((t) => t.number)),
+    [tables]
+  );
 
   async function copyInviteLink(guest: GuestDTO) {
     const url = `${window.location.origin}/m/${wedding.slug}/invitation/${guest.guestToken}`;
@@ -116,7 +299,6 @@ export function GuestsPanel({
       const data = (await res.json().catch(() => null)) as
         | { guests?: GuestDTO[]; error?: string }
         | null;
-      setSubmitting(false);
 
       if (!res.ok || !data?.guests) {
         setBulkError(data?.error ?? "Ajout impossible. Réessayez.");
@@ -131,10 +313,156 @@ export function GuestsPanel({
         description: `${parsed.length} invité(s) rejoint le mariage. Chacun dispose d'un lien RSVP unique.`,
       });
     } catch {
-      setSubmitting(false);
       setBulkError("Connexion impossible. Vérifiez votre réseau.");
+    } finally {
+      setSubmitting(false);
     }
   }
+
+  /* ---------------------------------------------------------------- */
+  /* Import CSV                                                         */
+  /* ---------------------------------------------------------------- */
+
+  function handleCsvFile(file: File) {
+    setImportError(null);
+    if (file.size > 200_000) {
+      setImportError("Fichier trop volumineux (200 Ko max).");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => {
+      setImportError("Lecture du fichier impossible. Réessayez.");
+    };
+    reader.onload = () => {
+      const text = typeof reader.result === "string" ? reader.result : "";
+      const rows = parseCsv(text, knownTables);
+      if (rows.length === 0) {
+        setImportError(
+          "Aucun invité trouvé. Format attendu : une ligne par invité « Nom, email, table, régime »."
+        );
+        setImportRows(null);
+        return;
+      }
+      if (rows.length > 200) {
+        setImportError("Maximum 200 invités par import — découpez le fichier.");
+        setImportRows(null);
+        return;
+      }
+      setImportFileName(file.name);
+      setImportRows(rows);
+    };
+    reader.readAsText(file);
+  }
+
+  async function submitImport() {
+    if (!importRows) return;
+    const valid = importRows.filter((r) => !r.invalidTable);
+    if (valid.length === 0) {
+      setImportError("Toutes les lignes sont exclues (tables inconnues du plan).");
+      return;
+    }
+
+    setImporting(true);
+    setImportError(null);
+    try {
+      const res = await fetch(`/api/weddings/${wedding.id}/guests/import`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          guests: valid.map((r) => ({
+            name: r.name,
+            email: r.email,
+            tableNumber: r.tableNumber,
+            dietaryReqs: r.dietaryReqs,
+          })),
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as
+        | (ImportGuestsResponse & { error?: string })
+        | null;
+
+      if (!res.ok || !data?.guests) {
+        setImportError(data?.error ?? "Import impossible. Réessayez.");
+        return;
+      }
+
+      onGuestsChange(data.guests);
+      setImportOpen(false);
+      setImportRows(null);
+      setImportFileName(null);
+      toast({
+        title: "Import réussi",
+        description:
+          data.skipped.length > 0
+            ? `${data.created} invité(s) créé(s) · ${data.skipped.length} doublon(s) ignoré(s).`
+            : `${data.created} invité(s) créé(s) avec leur lien RSVP personnel.`,
+      });
+    } catch {
+      setImportError("Connexion impossible. Vérifiez votre réseau.");
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Suppression d'invité                                               */
+  /* ---------------------------------------------------------------- */
+
+  async function confirmDeleteGuest() {
+    if (!deleteTarget) return;
+    const target = deleteTarget;
+    setDeleteTarget(null);
+    setDeleting(true);
+    try {
+      const res = await fetch(
+        `/api/weddings/${wedding.id}/guests/${target.id}`,
+        { method: "DELETE" }
+      );
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        toast({
+          title: "Suppression impossible",
+          description: data?.error ?? "Réessayez dans un instant.",
+          variant: "destructive",
+        });
+        return;
+      }
+      onGuestsChange(guests.filter((g) => g.id !== target.id));
+      toast({
+        title: "Invité retiré",
+        description: `${target.name} a été supprimé(e) de la liste.`,
+      });
+    } catch {
+      toast({
+        title: "Connexion impossible",
+        description: "Vérifiez votre réseau puis réessayez.",
+        variant: "destructive",
+      });
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  /** Analyse un bloc texte "Nom, email" (une ligne = un invité). */
+  function parseGuestLines(text: string): { name: string; email?: string }[] {
+    return text
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const [namePart, ...rest] = line.split(/[,;\t]/);
+        const name = (namePart ?? "").trim();
+        const emailCandidate = rest.join(" ").trim();
+        return {
+          name,
+          email: EMAIL_RE.test(emailCandidate) ? emailCandidate : undefined,
+        };
+      })
+      .filter((guest) => guest.name.length > 0);
+  }
+
+  const importValidCount = importRows?.filter((r) => !r.invalidTable).length ?? 0;
+  const exportUrl = `/api/weddings/${wedding.id}/guests/export`;
 
   return (
     <div className="flex h-full min-h-[420px] flex-col gap-4 px-1">
@@ -146,6 +474,7 @@ export function GuestsPanel({
         </AeBadge>
         <AeBadge variant="solid">{stats.confirmed} confirmé{stats.confirmed > 1 ? "s" : ""}</AeBadge>
         <AeBadge variant="outline">{stats.pending} en attente</AeBadge>
+        {stats.maybe > 0 ? <AeBadge variant="gold">{stats.maybe} peut-être</AeBadge> : null}
         {stats.declined > 0 ? (
           <AeBadge variant="muted">{stats.declined} décliné{stats.declined > 1 ? "s" : ""}</AeBadge>
         ) : null}
@@ -156,16 +485,81 @@ export function GuestsPanel({
           </AeBadge>
         ) : null}
 
-        <AeButton
-          variant="outline"
-          size="sm"
-          className="ml-auto"
-          onClick={() => setDialogOpen(true)}
-        >
-          <UserPlus aria-hidden />
-          Ajouter
-        </AeButton>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <AeButton
+            variant="ghost"
+            size="sm"
+            onClick={() => setImportOpen(true)}
+            disabled={!canWrite}
+          >
+            <FileUp aria-hidden />
+            Importer CSV
+          </AeButton>
+          <AeButton variant="ghost" size="sm" asChild>
+            <a href={exportUrl} download>
+              <Download aria-hidden />
+              Exporter CSV
+            </a>
+          </AeButton>
+          <AeButton
+            variant="outline"
+            size="sm"
+            onClick={() => setDialogOpen(true)}
+          >
+            <UserPlus aria-hidden />
+            Ajouter
+          </AeButton>
+        </div>
       </div>
+
+      {/* Taux de réponse */}
+      {guests.length > 0 ? (
+        <div className="rounded-xl border border-gold/15 bg-surface-2/40 px-4 py-3">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>Taux de réponse</span>
+            <span className="font-semibold text-cream">
+              {stats.answered}/{guests.length} · {stats.rate}%
+            </span>
+          </div>
+          <div
+            role="progressbar"
+            aria-valuenow={stats.rate}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label="Taux de réponse aux invitations"
+            className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface"
+          >
+            <div
+              className="h-full rounded-full bg-[image:var(--gradient-gold)] transition-all duration-500"
+              style={{ width: `${stats.rate}%` }}
+            />
+          </div>
+        </div>
+      ) : null}
+
+      {/* Régimes alimentaires (note traiteur) */}
+      {stats.dietary.length > 0 ? (
+        <div className="rounded-xl border border-gold/15 bg-gold/[0.04] px-4 py-3">
+          <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.14em] text-gold-light">
+            <UtensilsCrossed aria-hidden className="size-3.5" />
+            Régimes alimentaires ({stats.dietary.length})
+          </p>
+          <ul className="mt-2 space-y-1">
+            {stats.dietary.slice(0, 6).map((g) => (
+              <li key={g.id} className="text-[13px] text-muted-foreground">
+                <span className="font-medium text-cream">{g.name}</span>
+                {" — "}
+                <span className="truncate">{g.dietaryReqs}</span>
+              </li>
+            ))}
+          </ul>
+          {stats.dietary.length > 6 ? (
+            <p className="mt-1.5 text-[11px] italic text-muted-foreground">
+              + {stats.dietary.length - 6} autre(s) — visible en intégralité dans l&apos;export CSV.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Liste */}
       {guests.length === 0 ? (
@@ -177,7 +571,7 @@ export function GuestsPanel({
             </p>
             <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
               Confiez une liste à l&apos;agent IA (« Ajoute Jeanne, Laurent,
-              Camille… ») ou ajoutez-les manuellement.
+              Camille… »), importez un CSV ou ajoutez-les manuellement.
             </p>
           </div>
         </div>
@@ -205,6 +599,7 @@ export function GuestsPanel({
                   </span>
                   <span className="block truncate text-[11px] text-muted-foreground">
                     {guest.email ?? "Sans email"}
+                    {guest.tableNumber !== null ? ` · Table ${guest.tableNumber}` : ""}
                     {guest.emailSentAt
                       ? ` · email envoyé le ${new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short" }).format(new Date(guest.emailSentAt))}`
                       : ""}
@@ -222,6 +617,17 @@ export function GuestsPanel({
                 >
                   <Copy aria-hidden className="size-4" />
                 </button>
+                {canWrite ? (
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(guest)}
+                    aria-label={`Retirer ${guest.name} de la liste`}
+                    title="Retirer cet invité"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-destructive/15 hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring/50"
+                  >
+                    <Trash2 aria-hidden className="size-4" />
+                  </button>
+                ) : null}
               </li>
             );
           })}
@@ -239,7 +645,7 @@ export function GuestsPanel({
           }
         }}
       >
-        <DialogContent className="glass gap-0 overflow-hidden rounded-3xl border-gold/30 bg-[#0b0b0d]/95 p-0 shadow-[0_24px_80px_rgba(0,0,0,0.7)] sm:max-w-md [&>button]:rounded-full [&>button]:border [&>button]:border-gold/30 [&>button]:bg-gold/10 [&>button]:text-gold-light">
+        <DialogContent className={DIALOG_CLASS}>
           <span aria-hidden className="gold-hairline absolute inset-x-10 top-0 z-10" />
           <DialogHeader className="relative items-center gap-3 p-8 pb-0 text-center">
             <DialogTitle className="font-display text-2xl font-bold leading-snug text-cream">
@@ -280,6 +686,176 @@ export function GuestsPanel({
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* Import CSV */}
+      <Dialog
+        open={importOpen}
+        onOpenChange={(next) => {
+          setImportOpen(next);
+          if (!next) {
+            setImportRows(null);
+            setImportFileName(null);
+            setImportError(null);
+          }
+        }}
+      >
+        <DialogContent className={DIALOG_CLASS}>
+          <span aria-hidden className="gold-hairline absolute inset-x-10 top-0 z-10" />
+          <DialogHeader className="relative items-center gap-3 p-8 pb-0 text-center">
+            <DialogTitle className="font-display text-2xl font-bold leading-snug text-cream">
+              Importer un CSV
+            </DialogTitle>
+            <DialogDescription className="text-sm text-muted-foreground">
+              Colonnes reconnues : <span className="text-gold-light">nom</span>,{" "}
+              <span className="text-gold-light">email</span>,{" "}
+              <span className="text-gold-light">table</span>,{" "}
+              <span className="text-gold-light">régime</span>. Les doublons sont
+              ignorés automatiquement.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="relative flex flex-col gap-4 p-8 pt-6">
+            {importError ? (
+              <div
+                role="alert"
+                className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-medium text-destructive"
+              >
+                {importError}
+              </div>
+            ) : null}
+
+            {!importRows ? (
+              <label
+                htmlFor="csv-file"
+                className="flex cursor-pointer flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-gold/30 bg-gold/[0.04] px-6 py-10 text-center transition-colors hover:border-gold/60 hover:bg-gold/[0.08]"
+              >
+                <FileUp aria-hidden className="size-7 text-gold" />
+                <span className="font-display text-base font-semibold text-cream">
+                  Choisir un fichier .csv
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  Exemple : « nom,email,table,régime » — 200 invités max.
+                </span>
+                <input
+                  id="csv-file"
+                  type="file"
+                  accept=".csv,.txt,text/csv,text/plain"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) handleCsvFile(file);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            ) : (
+              <>
+                <p className="text-center text-[13px] text-muted-foreground">
+                  <span className="font-medium text-cream">{importFileName}</span>{" "}
+                  — {importRows.length} ligne(s) · {importValidCount} prête(s)
+                  {importRows.some((r) => r.duplicate) ? " · doublons signalés" : ""}
+                  {importRows.some((r) => r.invalidTable) ? " · tables inconnues exclues" : ""}
+                </p>
+                <div
+                  aria-label="Prévisualisation du CSV"
+                  className="scrollbar-thin max-h-[220px] overflow-y-auto rounded-xl border border-gold/15 bg-surface-2/40 p-2.5"
+                >
+                  <ul className="space-y-1.5">
+                    {importRows.map((row, index) => (
+                      <li
+                        key={`${row.name}-${index}`}
+                        className="flex items-center gap-2 rounded-lg border border-gold/10 bg-surface/60 px-2.5 py-1.5 text-[13px]"
+                      >
+                        <span className="min-w-0 flex-1 truncate font-medium text-cream">
+                          {row.name}
+                        </span>
+                        {row.email ? (
+                          <span className="hidden max-w-[140px] truncate text-[11px] text-muted-foreground sm:block">
+                            {row.email}
+                          </span>
+                        ) : null}
+                        {row.tableNumber !== null ? (
+                          <AeBadge variant="outline" className="shrink-0 px-2 py-0.5 text-[10px]">
+                            T{row.tableNumber}
+                          </AeBadge>
+                        ) : null}
+                        {row.duplicate ? (
+                          <AeBadge variant="muted" className="shrink-0 px-2 py-0.5 text-[10px]">
+                            doublon
+                          </AeBadge>
+                        ) : null}
+                        {row.invalidTable ? (
+                          <AeBadge variant="muted" className="shrink-0 border-destructive/40 px-2 py-0.5 text-[10px] text-destructive">
+                            table inconnue
+                          </AeBadge>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <div className="flex gap-2">
+                  <AeButton
+                    variant="ghost"
+                    className="flex-1"
+                    onClick={() => {
+                      setImportRows(null);
+                      setImportFileName(null);
+                    }}
+                  >
+                    Choisir un autre fichier
+                  </AeButton>
+                  <AeButton
+                    variant="primary"
+                    className="flex-[2]"
+                    onClick={() => void submitImport()}
+                    disabled={importing || importValidCount === 0}
+                  >
+                    {importing ? (
+                      <>
+                        <Loader2 aria-hidden className="animate-spin" />
+                        Import…
+                      </>
+                    ) : (
+                      `Importer ${importValidCount} invité${importValidCount > 1 ? "s" : ""}`
+                    )}
+                  </AeButton>
+                </div>
+              </>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirmation de suppression d'invité */}
+      <AlertDialog
+        open={deleteTarget !== null}
+        onOpenChange={(next) => {
+          if (!next) setDeleteTarget(null);
+        }}
+      >
+        <AlertDialogContent className="border-gold/25 bg-[#0b0b0d]/95 sm:max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="font-display text-xl text-cream">
+              Retirer {deleteTarget?.name} ?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-sm leading-relaxed text-muted-foreground">
+              Son invitation personnelle et son RSVP cesseront d&apos;être
+              accessibles. Cette action est immédiate et définitive.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="border-gold/30 bg-transparent text-cream hover:bg-gold/10 hover:text-gold-light">
+              Annuler
+            </AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-white hover:bg-destructive/90"
+              onClick={() => void confirmDeleteGuest()}
+            >
+              <Trash2 aria-hidden className="size-4" />
+              Retirer
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
