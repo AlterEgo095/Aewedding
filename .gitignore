@@ -58,7 +58,6 @@ server.log
 /db/
 /download/
 /examples/
-/tests/
 /.zscripts/
 /Caddyfile
 /dev.pid
@@ -72,3 +71,10 @@ agent-ctx/
 /prisma/.schema.sqlite-client.tmp.prisma
 # Dépôts clonés + rapport de l'audit comparatif (artefacts locaux, hors projet)
 /_audit/
+# Bases de données de build/test en CI (générées, jamais commitées)
+/ci-*.db
+prisma/seed-sandbox
+# Sorties persistées des outils du sandbox (artefacts locaux)
+/tool-results/
+# Généré par next dev (16.5+) — instructions pour agents IA, hors projet
+AGENTS.md

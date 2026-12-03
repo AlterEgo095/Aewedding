@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 
 import { NextResponse } from "next/server";
-import sharp from "sharp";
+import sharp, { type OutputInfo } from "sharp";
 
 import { db } from "@/lib/db";
 import { apiErrorResponse, requireUser, toMediaDTO } from "@/lib/api-helpers";
@@ -99,7 +99,7 @@ export async function POST(
     }
 
     // Conversion WebP + extraction des dimensions (grille Masonry, LCP).
-    let processed: { data: Buffer; info: sharp.OutputInfo };
+    let processed: { data: Buffer; info: OutputInfo };
     try {
       processed = await sharp(Buffer.from(await file.arrayBuffer()))
         .rotate() // applique l'orientation EXIF

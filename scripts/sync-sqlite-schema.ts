@@ -44,9 +44,10 @@ const SEP_DASH = "// " + "─".repeat(77);
 const SQLITE_HEADER = `${SEP_EQ}
 // AE WEDDINGS — MIROIR DE DÉVELOPPEMENT SQLite (NE PAS DÉPLOYER)
 //
-// ⚠️ CE FICHIER EST UN MIROIR STRICT DE prisma/schema.prisma (PostgreSQL).
-// Toute évolution de modèle (Phase 7 : Household, Seating…) DOIT être écrite
-// dans LES DEUX fichiers, modèle par modèle.
+// ⚠️ FICHIER GÉNÉRÉ AUTOMATIQUEMENT — NE PAS ÉDITER MANUELLEMENT.
+// Modifiez \`schema.prisma\` (source canonique PostgreSQL) puis lancez
+// \`bun run db:sync-sqlite\` pour régénérer ce miroir. Toute édition
+// manuelle sera écrasée à la prochaine synchronisation.
 //
 // Utilisé UNIQUEMENT pour :
 //   · le développement local / sandbox (aucun serveur PostgreSQL requis) ;
