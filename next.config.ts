@@ -2,6 +2,21 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  /**
+   * AE WEDDINGS — Phase 5 : l'ancien portail invité /invitation/[slug]/[token]
+   * est migré sous le site public /m/[slug]/invitation/[token] (gardes
+   * publié + non suspendu applicables). Redirection 301 : les liens déjà
+   * partagés par email/SMS continuent de fonctionner sans casser le SEO.
+   */
+  async redirects() {
+    return [
+      {
+        source: "/invitation/:slug/:token",
+        destination: "/m/:slug/invitation/:token",
+        permanent: true,
+      },
+    ];
+  },
   // Les erreurs de typage doivent faire échouer le build — jamais ignorées.
   typescript: {
     ignoreBuildErrors: false,

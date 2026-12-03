@@ -63,6 +63,11 @@ export type PublicWeddingView = {
   cover: PublicMediaView | null;
   gallery: PublicMediaView[];
   program: PublicProgramItem[];
+  /**
+   * Phase 5 — true si le mariage a au moins un invité : conditionne le
+   * bloc de recherche d'invitation. Booléen volontaire (jamais le nombre).
+   */
+  hasGuests: boolean;
 };
 
 /* ------------------------------------------------------------------ */
@@ -101,6 +106,7 @@ function buildPublicView(wedding: Wedding & {
   coverMedia: Media | null;
   media: Media[];
   program: ProgramEvent[];
+  _count?: { guests: number };
 }): PublicWeddingView {
   const theme = parseThemeConfig(wedding.themeConfig);
 
@@ -128,6 +134,7 @@ function buildPublicView(wedding: Wedding & {
       title: event.title,
       description: event.description,
     })),
+    hasGuests: (wedding._count?.guests ?? 0) > 0,
   };
 }
 

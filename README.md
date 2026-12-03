@@ -39,11 +39,11 @@ Génération 2 de la plateforme — administration complète + diffusion publiqu
 | 1 | Design system *Royal Tech* (Or & Noir), composants `ae/*`, landing page | ✅ |
 | 2 | Schéma multi-tenant (Prisma), authentification scrypt + sessions httpOnly, garde d'isolation équivalent RLS (`src/lib/tenancy.ts`) | ✅ |
 | 3 | Dashboard planner, agent IA conversationnel (thème, invitation, invités), *Split View* + Live Preview | ✅ |
-| 4 | Portail invité `/invitation/[slug]/[token]`, enveloppe animée, RSVP temps réel (Socket.IO) | ✅ |
+| 4 | Portail invité (enveloppe animée, RSVP temps réel Socket.IO) — migré en phase 8 sous `/m/[slug]/invitation/[token]` | ✅ |
 | 5 | **Back-office Super Admin** : liste globale des mariages, création + délégation à un gestionnaire, modération (suspendre / reprendre la main) | ✅ |
 | 6 | **Espace Gestionnaire** : paramètres du mariage (date, lieu, carte, WhatsApp), galerie photos (upload WebP via sharp), programme de la journée, bouton *Publier* (`/m/[slug]`) | ✅ |
 | 7 | **Site public** `/m/[slug]` : hero photo + compte à rebours, WhatsApp flottant, timeline du programme, carte Google Maps, galerie Masonry + visionneuse | ✅ |
-| 8 | **Recherche d'invitation** : `findGuestByName` + RSVP `/m/[slug]/invitation/[token]` | ⏳ |
+| 8 | **Recherche d'invitation** : `findGuestByName` insensible aux accents + invitation personnelle `/m/[slug]/invitation/[token]` (RSVP), bloc de recherche sur le site public | ✅ |
 
 ## Architecture
 
@@ -57,7 +57,7 @@ avant la requête Prisma. Les invités répondent quant à eux via un `guest_tok
 
 ```
 Utilisateur ──▶ Session cookie (httpOnly, révocable) ──▶ wedding_members ──▶ tenant
-Invité     ──▶ /invitation/{slug}/{token} (public)     ──▶ Guest unique    ──▶ RSVP
+Invité     ──▶ /m/{slug}/invitation/{token} (public)  ──▶ Guest unique    ──▶ RSVP
 Public     ──▶ /m/{slug} (publié + actif uniquement)   ──▶ Vue publique minimale
 ```
 
@@ -79,6 +79,24 @@ est effective immédiatement.
   `mapUrl` devient un simple lien externe (anti-clickjacking).
 - **Galerie Masonry** : colonnes CSS + ratios naturels portés par les
   dimensions stockées à l'upload (zéro CLS), visionneuse clavier (← →).
+
+### Portail d'invitation `/m/[slug]/invitation/[token]` (Phase 5)
+
+L'invitation personnelle d'un invité vit désormais **sous le site public** :
+le token UUID est résolu **ensemble** avec le slug du mariage, qui doit être
+publié et non suspendu (`getGuestBySlugAndToken`). Un mariage suspendu par le
+Super Admin ferme donc instantanément toutes ses invitations. Un lien invalide
+(token inconnu, mariage dépublié, token d'un autre mariage) répond **404** avec
+un écran dédié — aucune fuite d'existence. L'ancien chemin
+`/invitation/[slug]/[token]` est redirigé en **301** : les liens déjà partagés
+continuent de fonctionner.
+
+**Recherche d'invitation (`findGuestByName`)** : les invités qui ont perdu leur
+lien saisissent leur nom dans le bloc « Trouvez votre invitation » du site
+public. La correspondance est insensible à la casse et aux accents
+(normalisation NFD), l'API est en `POST` (noms jamais dans les URL ni les
+logs), rate-limitée strictement par IP (6/min) et ne renvoie que le nom +
+l'URL d'invitation — jamais d'email, de statut RSVP ou de numéro de table.
 
 ### Assistant IA (outils)
 
@@ -139,9 +157,9 @@ src/
 ├── app/
 │   ├── api/                    # Route Handlers (auth, weddings, guests, chat, RSVP public, media)
 │   ├── m/[slug]/               # SITE PUBLIC d'un mariage (hero, programme, carte, galerie)
+│   │   └── invitation/[token]/ # Invitation personnelle + RSVP (boundary 404 dédiée)
 │   ├── dashboard/              # Espace Gestionnaire protégé (studio par mariage)
-│   ├── admin/                  # Back-office Super Admin
-│   └── invitation/[slug]/[token]/  # Portail invité public
+│   └── admin/                  # Back-office Super Admin
 ├── components/
 │   ├── ae/                     # Design system AE (Button, Card, Badge, Reveal…)
 │   ├── public/                 # Hero, Countdown, Timeline, Map, Masonry, WhatsApp FAB
@@ -162,9 +180,13 @@ mini-services/realtime-service  # Socket.IO — diffusion RSVP / invitation
 - Sessions en base (révocables, purge des expirées) exposées par cookie `httpOnly`,
   `SameSite=Lax`.
 - Aucun `passwordHash` ni token sensible n'est sérialisé vers le client.
-- Limitation de débit sur les endpoints sensibles (auth, chat IA, RSVP public).
+- Limitation de débit sur les endpoints sensibles (auth, chat IA, RSVP public,
+  recherche d'invitation — 6/min par IP, l'oracle nom → lien est le plus contraint).
 - Isolation multi-tenant : `assertWeddingRead` / `assertWeddingWrite` avant chaque requête
   Prisma ; création de mariage atomique (transaction) pour éviter les tenants orphelins.
+- Portail d'invitation : token UUID vérifié **conjointement** avec le slug du mariage
+  publié et actif (`getGuestBySlugAndToken`) — anti-énumération inter-tenants, 404
+  strict (aucune fuite d'existence), longueur minimale de 2 caractères côté recherche.
 - Contenu HTML d'invitation généré uniquement par un moteur de gabarit échappé
   (`src/lib/invitation-template.ts`) et rendu dans une iframe `sandbox=""` (sans script).
 - Site public `/m/[slug]` : vue de données minimale (aucune donnée sensible

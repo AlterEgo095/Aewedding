@@ -218,6 +218,25 @@ export const rsvpUpdateSchema = z.object({
     .nullable(),
 });
 
+/* ------------------------------------------------------------------ */
+/* Phase 5 — Recherche publique d'invitation (findGuestByName)         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Recherche d'invitation par nom sur le site public /m/[slug].
+ * Longueur minimale de 2 caractères : freine l'énumération des invités
+ * (associée au rate-limit serveur strict par IP).
+ */
+export const guestSearchSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(2, "Saisissez au moins 2 caractères.")
+    .max(80, "La recherche ne peut pas dépasser 80 caractères."),
+});
+
+export type GuestSearchInput = z.infer<typeof guestSearchSchema>;
+
 export type CreateWeddingInput = z.infer<typeof createWeddingSchema>;
 export type ChatMessageInput = z.infer<typeof chatMessageSchema>;
 export type AdminCreateWeddingInput = z.infer<typeof adminCreateWeddingSchema>;

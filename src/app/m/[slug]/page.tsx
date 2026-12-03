@@ -5,6 +5,7 @@ import type { Metadata } from "next";
 
 import { GalleryMasonry } from "@/components/public/gallery-masonry";
 import { HeroSection } from "@/components/public/hero-section";
+import { InvitationLookup } from "@/components/public/invitation-lookup";
 import { MapSection } from "@/components/public/map-section";
 import { ProgramTimeline } from "@/components/public/program-timeline";
 import { WhatsappFab } from "@/components/public/whatsapp-fab";
@@ -110,6 +111,7 @@ export default async function PublicWeddingPage({ params }: PageProps) {
 
   const hasProgram = view.program.length > 0;
   const hasGallery = view.gallery.length > 0;
+  const hasGuests = view.hasGuests;
 
   // Variables de thème du mariage (couleurs validées hex à l'écriture).
   const themeVars = {
@@ -148,6 +150,15 @@ export default async function PublicWeddingPage({ params }: PageProps) {
       <HeroSection view={view} />
 
       <main className="flex-1">
+        {/*
+          Phase 5 — Recherche d'invitation (findGuestByName) :
+          un invité qui ne retrouve pas son lien le récupère ici.
+          Affiché seulement si le mariage a au moins un invité enregistré.
+        */}
+        {hasGuests ? (
+          <InvitationLookup slug={view.slug} weddingName={view.name} />
+        ) : null}
+
         {hasProgram ? <ProgramTimeline program={view.program} /> : null}
 
         <MapSection map={map} venueName={view.venueName} location={view.location} />

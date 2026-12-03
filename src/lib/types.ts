@@ -245,6 +245,24 @@ export type PortalResponse = {
 };
 
 /* ------------------------------------------------------------------ */
+/* Phase 5 — Recherche publique d'invitation (findGuestByName)         */
+/*                                                                     */
+/* Confidentialité : chaque correspondance n'expose QUE le nom de      */
+/* l'invité et l'URL de SON invitation (le guestToken y est la clé     */
+/* d'accès). Jamais d'email, de statut RSVP ni de numéro de table.     */
+/* ------------------------------------------------------------------ */
+
+export type GuestLookupMatch = {
+  name: string;
+  /** Chemin relatif de l'invitation personnelle : /m/{slug}/invitation/{token}. */
+  invitationUrl: string;
+};
+
+export type GuestLookupResponse = {
+  matches: GuestLookupMatch[];
+};
+
+/* ------------------------------------------------------------------ */
 /* Événements temps réel (Socket.IO)                                   */
 /*                                                                     */
 /* Modèle de salons à capacité :                                       */

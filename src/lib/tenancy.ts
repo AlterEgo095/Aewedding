@@ -200,6 +200,21 @@ export async function listAllWeddingsForAdmin() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
+ * Normalisation d'un nom pour la recherche publique : minuscules, accents
+ * supprimés (NFD -> diacritiques retirés), espaces compactés. Appliquée
+ * aux DEUX côtés (requête et noms en base) pour que « CléMENCE »,
+ * "clemence" et "  Clémence  " se retrouvent.
+ */
+export function normalizeName(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
  * Site public /m/[slug] : renvoie le mariage UNIQUEMENT s'il est publié et
  * non suspendu. Sinon null → la route répond 404 (le brouillon n'existe pas).
  */
@@ -210,6 +225,10 @@ export async function getPublishedWeddingBySlug(slug: string) {
       coverMedia: true,
       media: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] },
       program: { orderBy: [{ time: "asc" }, { sortOrder: "asc" }] },
+      // Phase 5 : booléen "a des invités" (jamais le nombre exact —
+      // minimisation des données publiques) pour conditionner le bloc
+      // de recherche d'invitation.
+      _count: { select: { guests: true } },
     },
   });
 }
@@ -229,6 +248,46 @@ export async function getGuestBySlugAndToken(slug: string, token: string) {
     },
     include: { wedding: { include: { coverMedia: true } } },
   });
+}
+
+/**
+ * Phase 5 — findGuestByName : recherche publique d'invitation par nom.
+ *
+ * Garde : le mariage doit être publié et non suspendu, sinon ApiError 404
+ * (aucune fuite d'existence, cohérente avec /m/[slug]).
+ *
+ * Confidentialité : ne renvoie QUE le nom et le guestToken (clé de l'URL
+ * d'invitation personnelle) — jamais email, statut RSVP, régime ou numéro
+ * de table. La correspondance est insensible à la casse et aux accents
+ * (SQLite n'offre pas de collation adaptée : normalisation JS des deux côtés).
+ *
+ * Anti-énumération : la route appelante applique un rate-limit strict par IP
+ * et une longueur minimale de 2 caractères validée par Zod.
+ */
+export async function findGuestInvitationBySlugAndName(
+  slug: string,
+  rawName: string,
+  limit = 6
+): Promise<{ name: string; guestToken: string }[]> {
+  const wedding = await db.wedding.findFirst({
+    where: { slug, ...PUBLISHED_FILTER },
+    select: { id: true },
+  });
+  if (!wedding) throw new ApiError(404, "Site introuvable.");
+
+  const needle = normalizeName(rawName);
+  if (needle.length < 2) return [];
+
+  // Charge minimaliste : uniquement nom + token du tenant courant.
+  const guests = await db.guest.findMany({
+    where: { weddingId: wedding.id },
+    select: { name: true, guestToken: true },
+    orderBy: [{ createdAt: "asc" }],
+  });
+
+  return guests
+    .filter((guest) => normalizeName(guest.name).includes(needle))
+    .slice(0, limit);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

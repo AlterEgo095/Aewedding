@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
  * réponse. Statuts proposés : confirmé / peut-être / décliné + message
  * libre (régimes alimentaires, mots pour les mariés).
  *
- * La réponse est enregistrée via POST /api/invitation/[slug]/[token]/rsvp
+ * La réponse est enregistrée via POST /api/m/[slug]/invitation/[token]/rsvp
  * puis diffusée en temps réel au dashboard des organisateurs. Le statut
  * local est aussi resynchronisé si l'invité répond depuis un autre onglet.
  */
@@ -92,7 +92,7 @@ export function RsvpForm({
 
     setSubmitting(true);
     try {
-      const res = await fetch(`/api/invitation/${slug}/${token}/rsvp`, {
+      const res = await fetch(`/api/m/${slug}/invitation/${token}/rsvp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ rsvpStatus: status, dietaryReqs: dietary }),

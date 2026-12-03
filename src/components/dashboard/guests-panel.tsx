@@ -80,7 +80,7 @@ export function GuestsPanel({
   }, [guests]);
 
   async function copyInviteLink(guest: GuestDTO) {
-    const url = `${window.location.origin}/invitation/${wedding.slug}/${guest.guestToken}`;
+    const url = `${window.location.origin}/m/${wedding.slug}/invitation/${guest.guestToken}`;
     try {
       await navigator.clipboard.writeText(url);
       toast({

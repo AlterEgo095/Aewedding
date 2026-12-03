@@ -2,24 +2,26 @@ import { NextResponse } from "next/server";
 
 import { db } from "@/lib/db";
 import { apiErrorResponse } from "@/lib/api-helpers";
-import { ApiError } from "@/lib/tenancy";
+import { ApiError, getGuestBySlugAndToken } from "@/lib/tenancy";
 import { notifyGuestRoom, notifyWeddingRoom } from "@/lib/realtime-notify";
 import { rateLimit, clientKey } from "@/lib/rate-limit";
 import { rsvpUpdateSchema } from "@/lib/validators";
 import type { PortalResponse, RealtimeRsvpEvent } from "@/lib/types";
 
 /**
- * AE WEDDINGS — Portail invité public (sans compte)
+ * AE WEDDINGS — Phase 5 : RSVP public du portail invité (sans compte)
  *
- * GET  /api/invitation/[slug]/[token]/rsvp
+ * GET  /api/m/[slug]/invitation/[token]/rsvp
  *      État courant du couple (mariage, invité) pour l'UI du portail.
- * POST /api/invitation/[slug]/[token]/rsvp
+ * POST /api/m/[slug]/invitation/[token]/rsvp
  *      Enregistre la réponse RSVP { rsvpStatus, dietaryReqs } et diffuse
  *      l'événement temps réel au salon du mariage (dashboard live).
  *
- * Garde d'accès : le token UUID du Guest est une clé d'accès à part
- * entière. Toute correspondance infructueuse (slug inconnu, token hors
- * du mariage) renvoie un 404 générique — aucune fuite d'existence.
+ * Garde d'accès (équivalent RLS) : le couple est résolu via
+ * getGuestBySlugAndToken — le guestToken est vérifié ENSEMBLE avec le slug
+ * du mariage, qui doit être publié ET non suspendu. Toute correspondance
+ * infructueuse renvoie un 404 générique — aucune fuite d'existence, et un
+ * mariage suspendu coupe instantanément le RSVP (modération effective).
  *
  * Confidentialité temps réel : le payload diffusé ne contient NI email,
  * NI guestToken, NI données d'autres invités. Le dashboard reçoit
@@ -30,19 +32,16 @@ import type { PortalResponse, RealtimeRsvpEvent } from "@/lib/types";
 
 type GuestRouteParams = { params: Promise<{ slug: string; token: string }> };
 
-/** Charge le couple (wedding par slug, guest par token appartenant à CE mariage). */
+/**
+ * Charge le couple (wedding publié par slug, guest par token appartenant
+ * à CE mariage). Renomme local : null si le couple n'existe pas.
+ */
 async function loadPortalContext(slug: string, token: string) {
-  const wedding = await db.wedding.findUnique({ where: { slug } });
-  if (!wedding) {
+  const guest = await getGuestBySlugAndToken(slug, token);
+  if (!guest) {
     throw new ApiError(404, "Invitation introuvable.");
   }
-
-  const guest = await db.guest.findUnique({ where: { guestToken: token } });
-  if (!guest || guest.weddingId !== wedding.id) {
-    throw new ApiError(404, "Invitation introuvable.");
-  }
-
-  return { wedding, guest };
+  return { wedding: guest.wedding, guest };
 }
 
 export async function GET(

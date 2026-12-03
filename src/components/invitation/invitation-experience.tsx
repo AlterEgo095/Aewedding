@@ -1,9 +1,10 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { io } from "socket.io-client";
 import { motion, useReducedMotion } from "framer-motion";
-import { Mail, MapPin } from "lucide-react";
+import { ExternalLink, Mail, MapPin } from "lucide-react";
 
 import type { PortalGuestDTO, PortalWeddingDTO, RealtimeInvitationEvent, RealtimeRsvpEvent } from "@/lib/types";
 import { EnvelopeIntro } from "@/components/invitation/envelope-intro";
@@ -133,7 +134,18 @@ export function InvitationExperience({
         <p className="font-ui text-[11px] font-semibold uppercase tracking-[0.3em] text-gold/80">
           AE Weddings
         </p>
-        <p className="font-display text-sm text-muted-foreground">{wedding.name}</p>
+        <div className="flex items-center gap-3">
+          <p className="font-display text-sm text-muted-foreground">{wedding.name}</p>
+          {/* Phase 5 : l'invitation est désormais rattachée au site public. */}
+          <Link
+            href={`/m/${wedding.slug}`}
+            className="inline-flex items-center gap-1.5 rounded-full border border-gold/30 px-3 py-1.5 font-ui text-[10px] font-semibold uppercase tracking-[0.16em] text-gold/90 transition-colors hover:border-gold/60 hover:bg-accent motion-reduce:transition-none"
+            aria-label={`Découvrir le site du mariage ${wedding.name}`}
+          >
+            <ExternalLink aria-hidden className="size-3" />
+            Site du mariage
+          </Link>
+        </div>
       </header>
 
       <main className="relative z-10 flex-1">
