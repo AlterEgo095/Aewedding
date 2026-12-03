@@ -209,7 +209,7 @@ jobs:
           fetch-depth: 0 # TruffleHog scanne l'historique git complet
 
       - name: TruffleHog — secrets vérifiés uniquement
-        uses: trufflesecurity/trufflehog@v3
+        uses: trufflesecurity/trufflehog@v3.100.1
         with:
           path: ./
           base: ""
