@@ -1,16 +1,15 @@
 /**
- * AE WEDDINGS — Test de fumée CI (Phase 6.5 — Étape 2)
+ * AE WEDDINGS — Test de fumée CI (Phase 6.5 — Étape 2, migré Vitest Étape 3)
  *
  * Objectif : vérifier que le projet s'importe (graph de modules complet :
  * tenancy → auth → db → client Prisma) et que les helpers principaux sont
- * accessibles et fonctionnels. Ce filet minimal rend le job `test` vert dès
- * le premier run — l'Étape 3 (Vitest, `tests/tenancy/`) l'enrichira avec les
- * 4 cas d'isolation multi-tenant définis dans le plan.
+ * accessibles et fonctionnels.
  *
  * Aucune base de données requise : seuls les exports purs sont exercés.
+ * L'isolation multi-tenant réelle est couverte dans `tests/tenancy/`.
  */
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "vitest";
 
 import {
   ApiError,

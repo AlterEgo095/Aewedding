@@ -73,6 +73,8 @@ agent-ctx/
 /_audit/
 # Bases de données de build/test en CI (générées, jamais commitées)
 /ci-*.db
+/tests/.tenancy-test.db
+/tests/.tenancy-test.db-journal
 prisma/seed-sandbox
 # Sorties persistées des outils du sandbox (artefacts locaux)
 /tool-results/
