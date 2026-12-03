@@ -79,7 +79,7 @@ Ordre garanti par le compose : `db` (healthcheck `pg_isready`) → `migrate`
 La base n'est exposée **qu'en localhost** (`127.0.0.1:5432`) : pour la lecture
 distante, passer par SSH. Les médias vivent dans le volume `uploads_data`
 (`uploads/{weddingId}/`, servis par `/api/media/[mediaId]` — aucun chemin
-disque exposé).
+disque exposé ; options de stockage : §7).
 
 Vérifications :
 
@@ -216,12 +216,157 @@ sudo certbot --nginx -d votre-domaine.fr   # HTTPS (recommandé)
 
 ### 6B. Médias & sauvegardes
 
-- garder le dossier `uploads/` sur un volume persistant ;
+- garder le dossier `uploads/` sur un volume persistant (ou basculer sur
+  MinIO/S3 — cf. §7) ;
 - sauvegarde : `uploads/` + `pg_dump ae_weddings` (cron).
 
 ---
 
-## 7. ⚠️ Point d'adaptation connu — URL Socket.IO en production
+## 7. Stockage des fichiers : local (défaut) vs MinIO/S3 (optionnel)
+
+Les médias uploadés (galerie…) passent par une abstraction unique,
+`src/lib/storage/index.ts` : l'interface `StorageProvider` expose
+`upload(file, path, contentType)`, `delete(path)` et `getUrl(path)` ; la
+factory `getStorageProvider()` choisit l'implémentation selon la variable
+d'environnement `STORAGE_PROVIDER` — `local` (défaut) ou `s3` (MinIO
+auto-hébergé, AWS ou tout stockage compatible S3). Quelle que soit l'option,
+les fichiers restent servis par la route applicative
+`/api/media/[mediaId]` (politique de visibilité vérifiée, aucun chemin disque
+exposé au navigateur).
+
+### 7.1 Option A — Stockage local (défaut, aucune action requise)
+
+Les fichiers sont écrits dans `uploads/{weddingId}/{mediaId}.webp` du
+conteneur `app` (`/app/uploads`). Le compose monte déjà le volume nommé
+`uploads_data` — c'est la configuration par défaut, rien à faire :
+
+```yaml
+  app:
+    # …
+    volumes:
+      - uploads_data:/app/uploads   # persistance des médias entre redéploiements
+
+volumes:
+  uploads_data:                     # déjà déclaré en fin de docker-compose.yml
+```
+
+Variante équivalente : un bind mount `./uploads:/app/uploads` (dossier du VPS)
+simplifie la sauvegarde filesystem des médias (`tar` / `rsync` de `uploads/`).
+
+> ⚠️ **Sans volume, les médias sont perdus au redéploiement.** Recréer le
+> conteneur (`docker compose up -d --build`) efface son système de fichiers :
+> seules les entrées `media` de la base survivraient, pointant vers des
+> fichiers disparus.
+
+### 7.2 Option B — MinIO/S3 (optionnel, bucket privé recommandé)
+
+Pour déporter les médias vers MinIO auto-hébergé (API S3), ajouter au
+`docker-compose.yml` deux services et un volume :
+
+```yaml
+  minio:
+    image: minio/minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-aeweddings}
+      # 8 caractères minimum — mot de passe fort requis :
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD requis dans .env}
+    volumes:
+      - minio-data:/data
+    # Bound à 127.0.0.1 (comme db) : console via tunnel SSH
+    # (ssh -L 9001:127.0.0.1:9001 vps) — JAMAIS exposé publiquement.
+    ports:
+      - "127.0.0.1:9000:9000"     # API S3
+      - "127.0.0.1:9001:9001"     # Console d'administration
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # One-shot idempotent : crée le bucket au premier `docker compose up`.
+  minio-init:
+    image: minio/mc
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-aeweddings}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD requis dans .env}
+    entrypoint: >
+      /bin/sh -c 'mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
+      && mc mb --ignore-existing local/ae-weddings-media'
+    restart: "no"
+
+volumes:
+  minio-data:
+```
+
+Injecter ensuite les variables dans le service `app` (le compose ne transmet
+pas le `.env` au conteneur) puis les renseigner dans le `.env` du VPS :
+
+```yaml
+  app:
+    environment:
+      # … variables existantes (DATABASE_URL, RESEND_API_KEY…) …
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-local}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+```
+
+```bash
+# .env du VPS :
+STORAGE_PROVIDER=s3
+S3_ENDPOINT=http://minio:9000     # URL INTERNE compose (réseau Docker) — le
+                                  # conteneur app ne joint PAS localhost:9000
+S3_BUCKET=ae-weddings-media       # créé par minio-init (mc alias set + mc mb)
+S3_ACCESS_KEY=aeweddings          # = MINIO_ROOT_USER
+S3_SECRET_KEY=…                   # = MINIO_ROOT_PASSWORD
+```
+
+Points d'attention :
+
+- **Bucket privé recommandé** : les médias restent servis par
+  `/api/media/[mediaId]` (politique de visibilité applicative conservée),
+  qui **redirige** vers l'URL S3 quand le provider est `s3`. Rendre le bucket
+  public (`mc anonymous set download local/ae-weddings-media`) exposerait tous
+  les médias sans contrôle d'accès — à éviter.
+- **`S3_ENDPOINT` = URL interne compose** : le trafic serveur → MinIO ne quitte
+  pas le réseau Docker. Avec un S3 managé (AWS…), pointer l'endpoint public de
+  la région.
+- **Exposition** : par défaut MinIO n'écoute que sur `127.0.0.1`. Si les
+  navigateurs doivent résoudre directement les URLs S3 servies par redirection,
+  publier l'API via un vhost Nginx dédié (`s3.votre-domaine.fr` →
+  `minio:9000`) ; la console (9001) reste en tunnel SSH.
+- **Création du bucket** : automatisée par `minio-init` ; à relancer à la main
+  (`docker compose run --rm minio-init`) en cas de besoin.
+- **Voie B (PM2)** : les mêmes variables dans le `.env` suffisent (lues par le
+  process Node) — aucun service MinIO à déclarer côté PM2.
+
+### 7.3 Récapitulatif des variables de stockage
+
+| Variable           | Défaut  | Quand la définir                                                    |
+| ------------------ | ------- | ------------------------------------------------------------------- |
+| `STORAGE_PROVIDER` | `local` | Option B uniquement : `s3` (MinIO / S3 compatible)                  |
+| `S3_ENDPOINT`      | —       | Option B : `http://minio:9000` (interne compose) ou endpoint managé |
+| `S3_BUCKET`        | —       | Option B : `ae-weddings-media` (créé par `minio-init`)              |
+| `S3_ACCESS_KEY`    | —       | Option B : `MINIO_ROOT_USER` du service `minio`                     |
+| `S3_SECRET_KEY`    | —       | Option B : `MINIO_ROOT_PASSWORD` (mot de passe fort)                |
+
+> ⚠️ **Basculer de `local` vers `s3` ne migre PAS les fichiers existants.**
+> Les médias déjà enregistrés en base pointent vers `/api/media/[mediaId]`,
+> qui reste fonctionnel (redirection vers l'URL S3 quand le provider est
+> `s3`) — mais les anciens fichiers restent dans le volume `uploads_data`.
+> Une migration manuelle serait nécessaire si voulu : copier les fichiers vers
+> le bucket en conservant l'arborescence de clés
+> `{weddingId}/{mediaId}.webp`.
+
+---
+
+## 8. ⚠️ Point d'adaptation connu — URL Socket.IO en production
 
 Le client Socket.IO est câblé pour la **passerelle de développement**
 (`io("/?XTransformPort=3003")` dans
@@ -232,7 +377,7 @@ ci-dessus et dans le compose). Adaptation à appliquer dans une prochaine
 étape d'infrastructure (rendre cette URL configurable via
 `NEXT_PUBLIC_SOCKET_URL`) — NE PAS déployer le realtime en prod avant.
 
-## 8. Checklist post-déploiement
+## 9. Checklist post-déploiement
 
 - [ ] `docker compose ps` : tous les services healthy ; `migrate` Exit 0
 - [ ] Données migrées : `docker compose exec db psql -U ae_user ae_weddings -c "SELECT count(*) FROM guests;"`
@@ -242,4 +387,4 @@ ci-dessus et dans le compose). Adaptation à appliquer dans une prochaine
 - [ ] Emails réels reçus (bouton « Voir mon invitation » → lien absolu OK)
 - [ ] Voie B : `pm2 startup` actif (survit au reboot) + `pm2 monit`
 - [ ] Sauvegardes programmées : `pg_dump` + dossier `uploads/`
-- [ ] Point §7 traité si le temps réel est requis dès le jour 1
+- [ ] Point §8 traité si le temps réel est requis dès le jour 1

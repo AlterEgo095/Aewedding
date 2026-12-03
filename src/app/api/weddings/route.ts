@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 
 import { db } from "@/lib/db";
 import { requireUser, apiErrorResponse, toWeddingDTO } from "@/lib/api-helpers";
+import { assertCsrf } from "@/lib/csrf-guard";
 import { slugify } from "@/lib/tenancy";
 import { DEFAULT_THEME } from "@/lib/theme";
 import { createWeddingSchema } from "@/lib/validators";
@@ -66,6 +67,7 @@ async function createWeddingWithMember(
 
 export async function POST(request: Request) {
   try {
+    assertCsrf(request);
     const user = await requireUser();
 
     const body: unknown = await request.json().catch(() => null);

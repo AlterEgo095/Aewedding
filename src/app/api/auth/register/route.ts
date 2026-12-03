@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { db } from "@/lib/db";
 import { createSession, hashPassword, publicUser } from "@/lib/auth";
+import { assertCsrf } from "@/lib/csrf-guard";
 import { clientKey, rateLimit } from "@/lib/rate-limit";
 import { registerSchema, zodFieldErrors } from "@/lib/validators";
 
@@ -11,6 +12,7 @@ import { registerSchema, zodFieldErrors } from "@/lib/validators";
  */
 export async function POST(request: Request) {
   try {
+    assertCsrf(request);
     if (!rateLimit(clientKey(request, "register"), 8, 60_000)) {
       return NextResponse.json(
         { error: "Trop de tentatives. Réessayez dans une minute." },

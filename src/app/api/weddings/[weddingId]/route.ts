@@ -11,6 +11,7 @@ import {
   toWeddingDTO,
 } from "@/lib/api-helpers";
 import { assertWeddingRead, assertWeddingWrite } from "@/lib/tenancy";
+import { assertCsrf } from "@/lib/csrf-guard";
 import { updateWeddingSettingsSchema } from "@/lib/validators";
 
 /**
@@ -73,6 +74,7 @@ export async function PATCH(
   { params }: { params: Promise<{ weddingId: string }> }
 ) {
   try {
+    assertCsrf(request);
     const { weddingId } = await params;
     const user = await requireUser();
     await assertWeddingWrite(user.id, weddingId);

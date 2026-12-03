@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 
 import { db } from "@/lib/db";
 import { hashPassword } from "@/lib/auth";
+import { assertCsrf } from "@/lib/csrf-guard";
 import { clientKey, rateLimit } from "@/lib/rate-limit";
 import {
   apiErrorResponse,
@@ -68,6 +69,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
+    assertCsrf(request);
     await requireSuperAdmin();
 
     if (!rateLimit(clientKey(request, "admin-create-wedding"), 10, 60_000)) {

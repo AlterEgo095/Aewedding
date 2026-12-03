@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 
 import { db } from "@/lib/db";
 import { hashPassword } from "@/lib/auth";
+import { assertCsrf } from "@/lib/csrf-guard";
 import { clientKey, rateLimit } from "@/lib/rate-limit";
 import {
   apiErrorResponse,
@@ -52,6 +53,7 @@ export async function POST(
   { params }: { params: Promise<{ weddingId: string }> }
 ) {
   try {
+    assertCsrf(request);
     await requireSuperAdmin();
 
     if (!rateLimit(clientKey(request, "admin-assign-manager"), 12, 60_000)) {
@@ -152,6 +154,7 @@ export async function DELETE(
   { params }: { params: Promise<{ weddingId: string }> }
 ) {
   try {
+    assertCsrf(request);
     await requireSuperAdmin();
 
     if (!rateLimit(clientKey(request, "admin-revoke-manager"), 12, 60_000)) {

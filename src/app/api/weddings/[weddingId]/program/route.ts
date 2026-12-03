@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { db } from "@/lib/db";
 import { apiErrorResponse, requireUser, toProgramEventDTO } from "@/lib/api-helpers";
+import { assertCsrf } from "@/lib/csrf-guard";
 import { assertWeddingRead, assertWeddingWrite } from "@/lib/tenancy";
 import { programEventSchema } from "@/lib/validators";
 
@@ -38,6 +39,7 @@ export async function POST(
   { params }: { params: Promise<{ weddingId: string }> }
 ) {
   try {
+    assertCsrf(request);
     const { weddingId } = await params;
     const user = await requireUser();
     await assertWeddingWrite(user.id, weddingId);
