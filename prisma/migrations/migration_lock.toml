@@ -1,0 +1,2 @@
+// Référence de fournisseur du dossier migrations (Prisma).
+provider = "postgresql"

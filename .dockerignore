@@ -1,0 +1,33 @@
+# AE WEDDINGS — exclusions du contexte de build Docker
+# Ne JAMAIS embarquer d'environnement local ni d'artefats de dev dans l'image.
+
+# Environnement & secrets
+.env
+.env.*
+!.env.example
+
+# Git & docs de travail
+.git
+.gitignore
+_audit
+docs
+
+# Artefacts de build / dev locaux
+node_modules
+.next
+dev.log
+server.log
+db
+uploads
+prisma/generated-sqlite
+prisma/sql
+
+# Services secondaires (le realtime a SON propre contexte de build)
+mini-services
+
+# Divers
+Dockerfile
+docker-compose.yml
+nginx
+README.md
+ecosystem.config.js

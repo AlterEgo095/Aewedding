@@ -67,3 +67,6 @@ server.log
 agent-ctx/
 # User-uploaded wedding media (stored outside public/, served via /api/media)
 /uploads/
+# Client SQLite isolé (généré par scripts/migrate-sqlite-to-postgres.ts)
+/prisma/generated-sqlite/
+/prisma/.schema.sqlite-client.tmp.prisma

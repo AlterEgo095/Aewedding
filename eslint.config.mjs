@@ -44,7 +44,20 @@ const eslintConfig = [...nextCoreWebVitals, ...nextTypescript, {
     "no-useless-escape": "off",
   },
 }, {
-  ignores: ["node_modules/**", ".next/**", "out/**", "build/**", "next-env.d.ts", "examples/**", "skills"]
+  ignores: [
+    "node_modules/**",
+    ".next/**",
+    "out/**",
+    "build/**",
+    "next-env.d.ts",
+    "examples/**",
+    "skills",
+    // Client Prisma généré en isolé (Phase 6.5 — migration SQLite→PostgreSQL) :
+    "prisma/generated-sqlite/**",
+    "prisma/.schema.sqlite-client.tmp.prisma",
+    // Dépôts clonés pour l'audit comparatif (lecture seule, hors projet) :
+    "_audit/**",
+  ]
 }];
 
 export default eslintConfig;

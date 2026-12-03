@@ -7,8 +7,13 @@
 //
 // ─────────────────────────────────────────────────────────────────────────────
 // ÉQUIVALENT RLS — MATRICE DES POLITIQUES D'ACCÈS
-// SQLite ne supporte pas Row Level Security : chaque politique ci-dessous est
-// un garde applicatif OBLIGATOIRE implémenté dans src/lib/tenancy.ts.
+// Production VPS : PostgreSQL (datasource ci-dessous). Développement local :
+// prisma/schema.sqlite.prisma (miroir SQLite strictement identique sur les
+// modèles — toute évolution de modèle DOIT être répercutée dans les deux
+// fichiers). Row Level Security n'est PAS utilisée : chaque politique
+// ci-dessous est un garde applicatif OBLIGATOIRE implémenté dans
+// src/lib/tenancy.ts — l'isolation est maintenue au niveau application pour
+// être identique sur les deux moteurs de base de données.
 // Aucune route API ne doit requêter les tables métier sans passer par ce garde.
 //
 //  1) Rôle plateforme (users.role) — accès global
@@ -45,7 +50,11 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  // PRODUCTION VPS (canonique) : PostgreSQL 16.
+  // Le dossier prisma/migrations contient l'historique PostgreSQL officiel
+  // (base initiale : 20251203000000_init_postgres) — déployer avec
+  // `bun run db:migrate:deploy` (jamais `db push` en production).
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 

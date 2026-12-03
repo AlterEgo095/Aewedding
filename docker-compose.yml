@@ -1,0 +1,121 @@
+# ============================================================================
+# AE WEDDINGS — Stack de production VPS (docker compose)
+#
+# Services :
+#   · db       : PostgreSQL 16 (healthcheck pg_isready) — JAMAIS exposé publiquement
+#   · migrate  : one-shot `prisma migrate deploy` (image target=migrator)
+#   · app      : Next.js standalone (Node 22) — port 3000 interne uniquement
+#   · realtime : Socket.IO (temps réel RSVP/dashboard) — port 3003 interne
+#   · nginx    : reverse proxy 80/443 (SSE sans buffering, uploads 25 Mo)
+#   · certbot  : Let's Encrypt (renouvellement webroot toutes les 12 h)
+#
+# Démarrage : `cp .env.example .env` (renseigner POSTGRES_PASSWORD, DOMAIN,
+# RESEND_API_KEY…) puis `docker compose up -d --build`.
+# Variables lues depuis le fichier .env du dossier racine (compose v2).
+# ============================================================================
+
+name: ae-weddings
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ae_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD requis dans .env}
+      POSTGRES_DB: ${POSTGRES_DB:-ae_weddings}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    # Joignable depuis le VPS UNIQUEMENT (localhost) : nécessaire au script de
+    # migration des données (bun run db:migrate:from-sqlite) et aux sauvegardes
+    # pg_dump. JAMAIS exposé publiquement.
+    ports:
+      - "127.0.0.1:5432:5432"
+
+  migrate:
+    build:
+      context: .
+      target: migrator
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-ae_user}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ae_weddings}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    build:
+      context: .
+      target: runner
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-ae_user}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ae_weddings}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://${DOMAIN}}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_FROM: ${RESEND_FROM:-AE Weddings <invitations@${DOMAIN}>}
+      NODE_ENV: production
+    volumes:
+      - uploads_data:/app/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    expose:
+      - "3000"
+
+  realtime:
+    build:
+      context: ./mini-services/realtime-service
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    expose:
+      - "3003"
+
+  nginx:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN requis dans .env}
+    volumes:
+      - ./nginx/templates:/etc/nginx/templates:ro
+      - certs:/etc/letsencrypt:ro
+      - webroot:/var/www/certbot
+    # NB : les médias ne sont PAS servis par Nginx — la route applicative
+    # /api/media/[mediaId] lit uploads/ et vérifie l'accès (aucun chemin
+    # disque exposé).
+    depends_on:
+      app:
+        condition: service_healthy
+      realtime:
+        condition: service_started
+    # Rechargement Nginx toutes les 6 h (les certs Certbot sont renouvelées
+    # toutes les 12 h par le service certbot — reload pour les prendre en compte)
+    command: >
+      /bin/sh -c 'while :; do sleep 6h & wait $${!}; nginx -s reload; done & nginx -g "daemon off;"'
+
+  certbot:
+    image: certbot/certbot
+    restart: unless-stopped
+    volumes:
+      - certs:/etc/letsencrypt
+      - webroot:/var/www/certbot
+    entrypoint: >
+      /bin/sh -c 'trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done'
+
+volumes:
+  pgdata:
+  uploads_data:
+  certs:
+  webroot:
