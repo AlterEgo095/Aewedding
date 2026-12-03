@@ -58,6 +58,8 @@ export type WeddingDTO = {
   /** URL prête à l'emploi de la couverture (optionnel : si chargée). */
   coverMediaUrl?: string | null;
   themeConfig: ThemeConfig | null;
+  /** Notes générales du programme (rédigées via l'outil IA updateWeddingText). */
+  programNotes: string | null;
   createdAt: string;
   updatedAt: string;
   /** Compteurs optionnels (liste du sidebar / dashboard). */
@@ -161,6 +163,27 @@ export type ChatResponse = {
   messages: AiMessageDTO[];
   /** État à jour du tenant après exécution des outils. */
   snapshot: WeddingSnapshot;
+};
+
+/* ------------------------------------------------------------------ */
+/* Phase 6 — Studio IA : protocole de streaming SSE de /api/chat       */
+/*                                                                     */
+/* Séquence type : message(user) → stage(analyse) → [stage(outil) →    */
+/* message(tool)] → stage(redaction) → token* → message(assistant) →   */
+/* snapshot → done. En cas d'erreur : error (stream terminé).          */
+/* ------------------------------------------------------------------ */
+
+export type AiStage = {
+  /** Clé technique : "analyse" | "outil" | "redaction". */
+  key: string;
+  /** Libellé affiché (« L'IA rédige… »). */
+  label: string;
+};
+
+export type AiSnapshotEvent = {
+  snapshot: WeddingSnapshot;
+  /** Incrémenté après chaque mutation → clé de remontage de l'iframe. */
+  previewVersion: number;
 };
 
 /* ------------------------------------------------------------------ */

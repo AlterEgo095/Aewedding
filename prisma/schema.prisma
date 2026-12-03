@@ -92,6 +92,9 @@ model Wedding {
   whatsappContact String? @map("whatsapp_contact")
   // Configuration visuelle du thème (JSON sérialisé : or/blanc/noir, typo, vibe)
   themeConfig String? @map("theme_config")
+  // Notes générales du programme rédigées par l'agent IA (outil
+  // updateWeddingText) — visibles du gestionnaire, jamais du public.
+  programNotes String? @map("program_notes")
   // Cycle de vie publication : "draft" | "published" (404 côté public si draft)
   status      String    @default("draft")
   // Modération Super Admin : null = actif, date de suspension sinon

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { db } from "@/lib/db";
 import { getSessionUser, type PublicUser } from "@/lib/auth";
 import { ApiError } from "@/lib/tenancy";
 import { parseThemeConfig } from "@/lib/theme";
@@ -11,6 +12,7 @@ import type {
   MediaDTO,
   ProgramEventDTO,
   WeddingDTO,
+  WeddingSnapshot,
 } from "@/lib/types";
 
 /**
@@ -66,6 +68,8 @@ type WeddingRecord = {
   /** Relation incluse optionnellement — permet de remplir coverMediaUrl. */
   coverMedia?: { url: string } | null;
   themeConfig: string | null;
+  /** Notes du programme rédigées par l'IA (Phase 6). */
+  programNotes?: string | null;
   createdAt: Date;
   updatedAt: Date;
   _count?: { guests?: number; invitations?: number };
@@ -87,6 +91,7 @@ export function toWeddingDTO(w: WeddingRecord): WeddingDTO {
     coverMediaId: w.coverMediaId ?? null,
     coverMediaUrl: w.coverMedia?.url ?? null,
     themeConfig: parseThemeConfig(w.themeConfig),
+    programNotes: w.programNotes ?? null,
     createdAt: w.createdAt.toISOString(),
     updatedAt: w.updatedAt.toISOString(),
     guestsCount: w._count?.guests,
@@ -209,6 +214,27 @@ export function toAiMessageDTO(m: {
     content: m.content,
     toolName: m.toolName,
     createdAt: m.createdAt.toISOString(),
+  };
+}
+
+/**
+ * Charge le snapshot complet d'un tenant (mariage + invités + invitations).
+ * Utilisé par le Studio IA : page serveur (état initial) et route /api/chat
+ * (snapshots avant / après exécution des outils).
+ */
+export async function loadWeddingSnapshot(
+  weddingId: string
+): Promise<WeddingSnapshot | null> {
+  const [wedding, guests, invitations] = await Promise.all([
+    db.wedding.findUnique({ where: { id: weddingId } }),
+    db.guest.findMany({ where: { weddingId }, orderBy: { createdAt: "asc" } }),
+    db.invitation.findMany({ where: { weddingId }, orderBy: { createdAt: "desc" } }),
+  ]);
+  if (!wedding) return null;
+  return {
+    wedding: toWeddingDTO(wedding),
+    guests: guests.map(toGuestDTO),
+    invitations: invitations.map(toInvitationDTO),
   };
 }
 

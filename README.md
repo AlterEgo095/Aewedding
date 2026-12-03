@@ -44,6 +44,7 @@ Génération 2 de la plateforme — administration complète + diffusion publiqu
 | 6 | **Espace Gestionnaire** : paramètres du mariage (date, lieu, carte, WhatsApp), galerie photos (upload WebP via sharp), programme de la journée, bouton *Publier* (`/m/[slug]`) | ✅ |
 | 7 | **Site public** `/m/[slug]` : hero photo + compte à rebours, WhatsApp flottant, timeline du programme, carte Google Maps, galerie Masonry + visionneuse | ✅ |
 | 8 | **Recherche d'invitation** : `findGuestByName` insensible aux accents + invitation personnelle `/m/[slug]/invitation/[token]` (RSVP), bloc de recherche sur le site public | ✅ |
+| 9 | **Studio IA** `/manager/[weddingId]/ai-studio` : vue scindée chat streamé (SSE, tokens réels) + aperçu live (site public / invitation), 6 outils agent, emails **Resend** (Or & Noir), préparation VPS (Dockerfile, PM2, Nginx) | ✅ |
 
 ## Architecture
 
@@ -98,12 +99,40 @@ public. La correspondance est insensible à la casse et aux accents
 logs), rate-limitée strictement par IP (6/min) et ne renvoie que le nom +
 l'URL d'invitation — jamais d'email, de statut RSVP ou de numéro de table.
 
+### Studio IA — `/manager/[weddingId]/ai-studio` (Phase 9 / Génération 3)
+
+Le cœur créatif de la plateforme : une **vue scindée** avec la conversation
+agent à gauche et l'aperçu live à droite.
+
+- **Streaming réel** : `POST /api/chat` est un Route Handler **Node.js**
+  (aucune dépendance Edge) qui diffuse le protocole SSE
+  `message → stage → tool → token* → snapshot → done`. Les tokens du modèle
+  arrivent un à un (curseur clignotant, indicateur « L'IA rédige… »).
+- **Aperçu live instantané** : chaque événement `snapshot` incrémente une
+  `previewVersion` ; les iframes (site public `/m/{slug}` ou invitation
+  `srcDoc` sandboxée) sont re-montées via `key` + `router.refresh()`.
+- **6 outils serveur** : `updateWeddingTheme`, `updateWeddingText` (textes
+  d'invitation + notes de programme), `createInvitation`, `addGuestsBulk`,
+  `sendInvitationEmails`, `getWeddingStats` — tous exécutés dans le périmètre
+  du tenant vérifié par `assertWeddingWrite` (le weddingId est imposé par le
+  serveur, jamais pris depuis le modèle).
+- **Emails Resend** : template HTML « email-client safe » Or & Noir avec un
+  bouton « Voir mon invitation » pointant vers le lien ABSOLU du portail
+  personnel (`/m/{slug}/invitation/{token}`). Sans `RESEND_API_KEY`, la
+  campagne passe en **mode simulation** (tracée en base, rien n'est délivré).
+- **Prêt VPS** : `output: standalone` (déjà actif), `Dockerfile` multi-stage,
+  `ecosystem.config.js` (PM2), `.env.example`, guide complet
+  [`docs/DEPLOY-VPS.md`](docs/DEPLOY-VPS.md) (PostgreSQL, Nginx avec
+  `proxy_buffering off` pour le SSE, volume `uploads/`).
+- L'ancien studio (`/dashboard/[id]/studio`) redirige vers la nouvelle URL.
+
 ### Assistant IA (outils)
 
-Le chat du dashboard s'appuie sur `z-ai-web-dev-sdk` (côté serveur uniquement) et expose
-quatre outils : `updateWeddingTheme`, `createInvitation`, `addGuestsBulk`, `sendEmails`.
-Chaque tool-call est persisté (`AiMessage`) et le snapshot du tenant est renvoyé au client
-après chaque tour de conversation.
+Le chat du Studio s'appuie sur `z-ai-web-dev-sdk` (côté serveur uniquement, streaming natif
+décodé des trames SSE OpenAI-compatibles) et expose six outils : `updateWeddingTheme`,
+`updateWeddingText`, `createInvitation`, `addGuestsBulk`, `sendInvitationEmails`,
+`getWeddingStats`. Chaque tool-call est persisté (`AiMessage`), `revalidatePath` invalide
+les pages publiques concernées, et le snapshot du tenant est diffusé au client en fin de tour.
 
 ### Temps réel
 
@@ -124,8 +153,10 @@ si l'invitation est régénérée pendant la consultation.
 - **Framework** : Next.js 16 (App Router, Server Components par défaut, Route Handlers)
 - **Langage** : TypeScript 5 strict
 - **UI** : Tailwind CSS 4 (`@theme inline`), shadcn/ui, Framer Motion 12 (`prefers-reduced-motion` respecté)
-- **Données** : Prisma 6 + SQLite
-- **IA** : z-ai-web-dev-sdk (backend uniquement)
+- **Données** : Prisma 6 + SQLite (PostgreSQL sur VPS — voir `docs/DEPLOY-VPS.md`)
+- **IA** : z-ai-web-dev-sdk (backend uniquement, streaming SSE)
+- **Emails** : Resend (mode simulation sans clé)
+- **Déploiement** : VPS Node 20 + PM2 + Nginx, ou Docker (`output: standalone`)
 - **Temps réel** : Socket.IO (micro-service indépendant)
 - **Polices** : Cinzel · Inter · Montserrat via `next/font`
 

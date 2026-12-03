@@ -152,7 +152,7 @@ export function ManagerWorkspace({
             </ul>
           </div>
           <AeButton variant="dark" size="sm" asChild className="shrink-0">
-            <Link href={`/dashboard/${wedding.id}/studio`}>
+            <Link href={`/manager/${wedding.id}/ai-studio`}>
               <Sparkles aria-hidden />
               Studio IA
             </Link>
