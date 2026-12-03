@@ -180,7 +180,20 @@ cd mini-services/realtime-service && bun run dev    # Socket.IO :3003 (terminal 
 # 5. Qualité
 bun run lint
 bunx tsc --noEmit
+bun run test                                      # Vitest — smoke + isolation multi-tenant
 ```
+
+## Tests
+
+La suite Vitest (`bun run test`) est exécutée en CI (job `test`) :
+
+| Suite | Périmètre |
+| ----- | --------- |
+| `tests/smoke.test.ts` | Imports du graph de modules complet (tenancy → auth → db → Prisma) + invariants purs |
+| `tests/tenancy/` | **4 cas d'isolation multi-tenant** : accès tenant (403 cross-tenant, bypass super_admin), hiérarchie des rôles (observer exclu des écritures), portail public (brouillon/suspendu invisibles), tokens d'invitation (anti-énumération inter-tenants) |
+
+Les suites d'isolation s'exécutent sur une base SQLite dédiée créée par `tests/setup.ts`
+(schéma identique au miroir de production, données recréées par test).
 
 ## Structure du projet
 

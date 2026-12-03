@@ -6,7 +6,7 @@
 #
 # Jobs séquentiels :
 #   validate      → install, generate (miroir SQLite), tsc, lint, sync-check, audit
-#   test          → bun test (tests/smoke.test.ts — enrichi en Étape 3)
+#   test          → Vitest (smoke + isolation multi-tenant : tests/tenancy/, Étape 3)
 #   build         → next build sur le miroir SQLite (DATABASE_URL=file:./ci-build.db)
 #   migrate-check → prisma migrate deploy + détection de drift (PostgreSQL réel)
 #   security      → TruffleHog (secrets vérifiés)
@@ -82,15 +82,16 @@ jobs:
         run: bun audit --audit-level=high || true
 
   # ─────────────────────────────────────────────────────────────────────────
-  # test — tests unitaires (runner natif Bun)
+  # test — suite Vitest (smoke + 4 cas d'isolation multi-tenant, Étape 3)
   # ─────────────────────────────────────────────────────────────────────────
   test:
-    name: Test (bun test)
+    name: Test (vitest)
     runs-on: ubuntu-latest
     needs: validate
     env:
       # PrismaClient est instancié au chargement du module (db.ts) — l'URL
-      # doit exister même si aucune requête n'est émise (tests purs).
+      # doit exister même si aucune requête n'est émise. Le setup Vitest
+      # (tests/setup.ts) écrase cette URL par la base dédiée des tests.
       DATABASE_URL: file:./ci-test.db
     steps:
       - name: Checkout
@@ -107,9 +108,11 @@ jobs:
       - name: Generate client Prisma (miroir SQLite)
         run: bunx prisma generate --schema prisma/schema.sqlite.prisma
 
-      - name: Tests
-        # Scope `tests/` : déterministe (exclut tout dossier tiers éventuel).
-        run: bun test tests/
+      - name: Tests (Vitest)
+        # `bun run test` → `vitest run` : périmètre verrouillé à `tests/`
+        # par vitest.config.ts ; le setup crée la base SQLite dédiée et pousse
+        # le schéma avant l'instanciation du client Prisma.
+        run: bun run test
 
   # ─────────────────────────────────────────────────────────────────────────
   # build — premier build de production réel (next build)

@@ -40,7 +40,7 @@ miroir est synchronisé sans rien écrire (exit 1 sinon) — utilisable en CI.
 | `bun run dev`                | Serveur de développement (:3000)                             |
 | `bun run lint`               | ESLint — doit passer (exit 0) avant tout push                |
 | `bunx tsc --noEmit`          | Typecheck strict — doit passer (exit 0) avant tout push      |
-| `bun test tests/`            | Tests (runner natif Bun) — job `test` du CI. Scope `tests/` obligatoire : `bun test` nu scannerait aussi les dépôts tiers locaux (`_audit/`, git-ignoré). |
+| `bun run test`               | Tests Vitest — job `test` du CI. Périmètre verrouillé à `tests/` par `vitest.config.ts` (les dépôts tiers git-ignorés sous `_audit/` ne sont jamais scannés). L'isolation multi-tenant est couverte par les 4 cas de `tests/tenancy/` (base SQLite dédiée créée par `tests/setup.ts`). |
 | `bun run build`              | Build production (output standalone)                         |
 | `bun run db:push`            | Schéma → base SQLite locale (miroir)                         |
 | `bun run db:sync-sqlite`     | Régénère `schema.sqlite.prisma` depuis le canonique          |
@@ -57,7 +57,7 @@ Cinq jobs séquentiels s'exécutent sur chaque push vers `main` (et vers
 | Job            | Contenu                                                                 |
 | -------------- | ----------------------------------------------------------------------- |
 | `validate`     | `bun install --frozen-lockfile` → `prisma generate` (miroir SQLite) → `tsc --noEmit` → `lint` → `db:sync-sqlite --check` → audit (`critical` bloquant, rapport `high`) |
-| `test`         | `bun test`                                                              |
+| `test`         | Vitest : smoke test + 4 cas d'isolation multi-tenant (`tests/tenancy/`, base SQLite dédiée) |
 | `build`        | `next build` production (miroir SQLite, `DATABASE_URL=file:./ci-build.db`) |
 | `migrate-check`| `prisma migrate deploy` + détection de drift sur PostgreSQL 16 réel (service CI) |
 | `security`     | TruffleHog — secrets vérifiés (historique git complet)                  |
@@ -72,7 +72,7 @@ Cinq jobs séquentiels s'exécutent sur chaque push vers `main` (et vers
 2. **Required status checks** — les cinq checks ci-dessus doivent être
    verts avant merge :
    - `Validate (generate · tsc · lint · sync · audit)`
-   - `Test (bun test)`
+   - `Test (vitest)`
    - `Build (next build · standalone)`
    - `Migrate check (PostgreSQL 16 réel)`
    - `Security (TruffleHog)`
