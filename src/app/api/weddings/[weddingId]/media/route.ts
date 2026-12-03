@@ -99,7 +99,7 @@ export async function POST(
     }
 
     // Conversion WebP + extraction des dimensions (grille Masonry, LCP).
-    let processed: sharp.OutputInfo & { data: Buffer };
+    let processed: { data: Buffer; info: sharp.OutputInfo };
     try {
       processed = await sharp(Buffer.from(await file.arrayBuffer()))
         .rotate() // applique l'orientation EXIF

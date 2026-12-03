@@ -42,7 +42,7 @@ Génération 2 de la plateforme — administration complète + diffusion publiqu
 | 4 | Portail invité `/invitation/[slug]/[token]`, enveloppe animée, RSVP temps réel (Socket.IO) | ✅ |
 | 5 | **Back-office Super Admin** : liste globale des mariages, création + délégation à un gestionnaire, modération (suspendre / reprendre la main) | ✅ |
 | 6 | **Espace Gestionnaire** : paramètres du mariage (date, lieu, carte, WhatsApp), galerie photos (upload WebP via sharp), programme de la journée, bouton *Publier* (`/m/[slug]`) | ✅ |
-| 7 | **Site public** `/m/[slug]` : hero + compte à rebours, galerie masonry, timeline, carte, bouton WhatsApp flottant | ⏳ |
+| 7 | **Site public** `/m/[slug]` : hero photo + compte à rebours, WhatsApp flottant, timeline du programme, carte Google Maps, galerie Masonry + visionneuse | ✅ |
 | 8 | **Recherche d'invitation** : `findGuestByName` + RSVP `/m/[slug]/invitation/[token]` | ⏳ |
 
 ## Architecture
@@ -58,7 +58,27 @@ avant la requête Prisma. Les invités répondent quant à eux via un `guest_tok
 ```
 Utilisateur ──▶ Session cookie (httpOnly, révocable) ──▶ wedding_members ──▶ tenant
 Invité     ──▶ /invitation/{slug}/{token} (public)     ──▶ Guest unique    ──▶ RSVP
+Public     ──▶ /m/{slug} (publié + actif uniquement)   ──▶ Vue publique minimale
 ```
+
+### Site public `/m/[slug]` (Phase 4)
+
+Le site vitrine d'un mariage est un **Server Component pur** : HTML streaming,
+~0 JS avant hydratation (seuls le compte à rebours et la visionneuse sont des
+composants clients). Un mariage brouillon ou suspendu répond **404** — aucune
+fuite d'existence — et `force-dynamic` garantit qu'une suspension Super Admin
+est effective immédiatement.
+
+- **Performance (LCP < 1 s visé)** : couverture Hero en `next/image` `priority`
+  avec `sizes="100vw"` (préchargée), images re-découpées WebP/AVIF par
+  l'optimiseur selon la densité d'écran, polices self-hostées, thème en CSS pur.
+- **Minimisation des données** : la vue publique (`src/lib/public-view.ts`)
+  n'expose jamais `ownerId`, `status`, `suspendedAt`, tokens ou invités.
+- **Iframe carte sécurisée** : seules les URL Google Maps (`/maps/embed` ou
+  `output=embed` construit depuis le lieu) sont iframe-ables ; toute autre
+  `mapUrl` devient un simple lien externe (anti-clickjacking).
+- **Galerie Masonry** : colonnes CSS + ratios naturels portés par les
+  dimensions stockées à l'upload (zéro CLS), visionneuse clavier (← →).
 
 ### Assistant IA (outils)
 
@@ -117,16 +137,21 @@ bunx tsc --noEmit
 ```
 src/
 ├── app/
-│   ├── api/                    # Route Handlers (auth, weddings, guests, chat, RSVP public)
-│   ├── dashboard/              # Dashboard protégé (layout + workspace par mariage)
+│   ├── api/                    # Route Handlers (auth, weddings, guests, chat, RSVP public, media)
+│   ├── m/[slug]/               # SITE PUBLIC d'un mariage (hero, programme, carte, galerie)
+│   ├── dashboard/              # Espace Gestionnaire protégé (studio par mariage)
+│   ├── admin/                  # Back-office Super Admin
 │   └── invitation/[slug]/[token]/  # Portail invité public
 ├── components/
 │   ├── ae/                     # Design system AE (Button, Card, Badge, Reveal…)
+│   ├── public/                 # Hero, Countdown, Timeline, Map, Masonry, WhatsApp FAB
+│   ├── admin/                  # Shell, liste globale, délégation gestionnaire
+│   ├── manager/                # Paramètres, galerie, programme, publication
 │   ├── dashboard/              # Sidebar, chat IA, invités, thème, preview
 │   └── invitation/             # Enveloppe animée, formulaire RSVP
-├── lib/                        # tenancy, auth, ai-tools, validators, invitation-template
+├── lib/                        # tenancy, auth, public-view, ai-tools, validators, theme
 └── stores/                     # Zustand (session)
-prisma/schema.prisma            # Modèle multi-tenant (User, Wedding, Guest, Invitation…)
+prisma/schema.prisma            # Modèle multi-tenant (User, Wedding, Guest, Media, ProgramEvent…)
 mini-services/realtime-service  # Socket.IO — diffusion RSVP / invitation
 ```
 
@@ -142,6 +167,10 @@ mini-services/realtime-service  # Socket.IO — diffusion RSVP / invitation
   Prisma ; création de mariage atomique (transaction) pour éviter les tenants orphelins.
 - Contenu HTML d'invitation généré uniquement par un moteur de gabarit échappé
   (`src/lib/invitation-template.ts`) et rendu dans une iframe `sandbox=""` (sans script).
+- Site public `/m/[slug]` : vue de données minimale (aucune donnée sensible
+  sérialisée), carte limitée aux iframes Google Maps officielles, 404 stricte
+  sur brouillon/suspendu (aucune fuite d'existence), images servies avec une
+  politique de visibilité (`/api/media/{id}` : publié OU membre du tenant).
 - Événements temps réel : salons à capacité + payloads minimaux (voir « Temps réel »).
 - Garde de type : `tsc --noEmit` sans erreur et `ignoreBuildErrors: false` — le build
   échoue sur toute régression de typage.

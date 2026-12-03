@@ -6,6 +6,16 @@ const nextConfig: NextConfig = {
   typescript: {
     ignoreBuildErrors: false,
   },
+  /**
+   * AE WEDDINGS — Phase 4 (site public /m/[slug]) :
+   * niveaux de qualité autorisés pour l'optimiseur next/image. Le Hero du
+   * site public utilise quality 85 ; la galerie reste au défaut (75).
+   * Formats : WebP et AVIF automatiques selon le navigateur.
+   */
+  images: {
+    qualities: [70, 75, 85],
+    formats: ["image/avif", "image/webp"],
+  },
   // Strict mode : révèle les effets non idempotents en développement.
   reactStrictMode: true,
   /**
