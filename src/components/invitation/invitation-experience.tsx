@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { io } from "socket.io-client";
+import { REALTIME_URL } from "@/lib/realtime";
 import { motion, useReducedMotion } from "framer-motion";
 import { ExternalLink, Mail, MapPin } from "lucide-react";
 
@@ -54,7 +55,7 @@ export function InvitationExperience({
     // pendant l'intro seraient invisibles ; la page est déjà à jour).
     if (phase !== "revealed") return;
 
-    const socketInstance = io("/?XTransformPort=3003", {
+    const socketInstance = io(REALTIME_URL, {
       transports: ["websocket", "polling"],
       reconnection: true,
       reconnectionAttempts: 5,

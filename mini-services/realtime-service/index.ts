@@ -29,6 +29,11 @@ import { Server } from "socket.io";
 
 const PORT = 3003; // Socket.IO clients (via passerelle XTransformPort)
 const NOTIFY_PORT = 3004; // Notifications internes Next -> service
+// Path Socket.IO : "/" par défaut — imposé par la passerelle Caddy du
+// sandbox (XTransformPort ne réécrit pas le chemin). En production Docker,
+// Nginx proxyfie /socket.io → ce conteneur SANS réécriture : le compose
+// définit alors REALTIME_SOCKET_PATH=/socket.io/ pour rester aligné.
+const SOCKET_PATH = process.env.REALTIME_SOCKET_PATH || "/";
 const WEDDING_ROOM_RE = /^wedding:[\w:-]{1,64}$/;
 const GUEST_ROOM_RE = /^guest:[0-9a-fA-F-]{36}$/; // capacité = token UUID
 const ALLOWED_EVENTS = new Set(["rsvp:update", "invitation:update"]);
@@ -39,8 +44,8 @@ const ALLOWED_EVENTS = new Set(["rsvp:update", "invitation:update"]);
 
 const httpServer = createServer();
 const io = new Server(httpServer, {
-  // DO NOT change the path: Caddy forwards via XTransformPort to this port.
-  path: "/",
+  // Path issu de REALTIME_SOCKET_PATH (défaut "/" — cf. commentaire ci-dessus).
+  path: SOCKET_PATH,
   cors: { origin: "*", methods: ["GET", "POST"] },
   pingTimeout: 60000,
   pingInterval: 25000,

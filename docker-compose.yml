@@ -59,6 +59,10 @@ services:
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://${DOMAIN}}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_FROM: ${RESEND_FROM:-AE Weddings <invitations@${DOMAIN}>}
+      # Pont notifications → service temps réel (listener interne :3004).
+      # En Docker, le 127.0.0.1 du conteneur app n'atteint pas realtime —
+      # passer par le réseau interne compose.
+      REALTIME_NOTIFY_URL: http://realtime:3004/notify
       NODE_ENV: production
     volumes:
       - uploads_data:/app/uploads
@@ -74,6 +78,11 @@ services:
     build:
       context: ./mini-services/realtime-service
     restart: unless-stopped
+    environment:
+      # Nginx proxyfie /socket.io → ce conteneur SANS réécriture de chemin :
+      # le service doit écouter sur le même path. (Le défaut du service "/",
+      # non défini ici, reste utilisé dans le sandbox — passerelle Caddy.)
+      REALTIME_SOCKET_PATH: /socket.io/
     depends_on:
       app:
         condition: service_healthy

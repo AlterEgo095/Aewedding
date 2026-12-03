@@ -10,6 +10,7 @@
     "db:push": "prisma db push --accept-data-loss --schema prisma/schema.sqlite.prisma",
     "db:generate": "prisma generate",
     "db:generate:sqlite": "prisma generate --schema prisma/schema.sqlite.prisma",
+    "db:sync-sqlite": "bun scripts/sync-sqlite-schema.ts",
     "db:migrate:deploy": "prisma migrate deploy",
     "db:migrate:from-sqlite": "bun scripts/migrate-sqlite-to-postgres.ts",
     "db:migrate": "prisma migrate dev",

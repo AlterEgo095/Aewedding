@@ -49,6 +49,7 @@ Renseigner au minimum dans `.env` :
 | `NEXT_PUBLIC_APP_URL` | URL canonique — liens ABSOLUS des emails `/m/{slug}/invitation/{token}` |
 | `RESEND_API_KEY`   | Envoi réel des invitations (sinon mode simulation)                        |
 | `RESEND_FROM`      | Expéditeur (domaine vérifié chez Resend)                                 |
+| `NEXT_PUBLIC_REALTIME_URL` | Optionnel — défaut prod `/socket.io` (Nginx proxifie vers realtime:3003). Ne définir que hors Nginx (sandbox : `/?XTransformPort=3003`) |
 
 ---
 

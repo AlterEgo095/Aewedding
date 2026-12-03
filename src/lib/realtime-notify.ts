@@ -14,7 +14,11 @@
  *     est la capacité d'accès (chaque invité ne reçoit que ses événements).
  */
 
-const REALTIME_NOTIFY_URL = "http://127.0.0.1:3004/notify";
+// Sandbox / dev local : app et service cohabitent sur l'hôte → 127.0.0.1.
+// Production Docker : conteneurs distincts du même réseau compose —
+// docker-compose.yml définit REALTIME_NOTIFY_URL=http://realtime:3004/notify.
+const REALTIME_NOTIFY_URL =
+  process.env.REALTIME_NOTIFY_URL || "http://127.0.0.1:3004/notify";
 
 export type RealtimeEvent =
   | "rsvp:update"

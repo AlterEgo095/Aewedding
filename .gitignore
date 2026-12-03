@@ -70,3 +70,5 @@ agent-ctx/
 # Client SQLite isolé (généré par scripts/migrate-sqlite-to-postgres.ts)
 /prisma/generated-sqlite/
 /prisma/.schema.sqlite-client.tmp.prisma
+# Dépôts clonés + rapport de l'audit comparatif (artefacts locaux, hors projet)
+/_audit/

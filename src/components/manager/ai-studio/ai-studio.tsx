@@ -13,6 +13,7 @@ import {
 
 import type { AiMessageDTO, WeddingSnapshot } from "@/lib/types";
 import { RSVP_STATUS_META } from "@/lib/rsvp";
+import { REALTIME_URL } from "@/lib/realtime";
 import { useToast } from "@/hooks/use-toast";
 import { AeBadge } from "@/components/ae/ae-badge";
 import { AeButton } from "@/components/ae/ae-button";
@@ -89,7 +90,7 @@ export function AiStudio({
     let cancelled = false;
     import("socket.io-client").then(({ io }) => {
       if (cancelled) return;
-      const socketInstance = io("/?XTransformPort=3003", {
+      const socketInstance = io(REALTIME_URL, {
         transports: ["websocket", "polling"],
         reconnection: true,
         reconnectionAttempts: 5,
