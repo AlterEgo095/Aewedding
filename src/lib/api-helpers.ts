@@ -8,6 +8,8 @@ import type {
   AdminWeddingDTO,
   AiMessageDTO,
   GuestDTO,
+  HouseholdDTO,
+  HouseholdRsvpStatus,
   InvitationDTO,
   MediaDTO,
   ProgramEventDTO,
@@ -196,6 +198,69 @@ export function toTableDTO(t: {
     sortOrder: t.sortOrder,
     createdAt: t.createdAt.toISOString(),
     updatedAt: t.updatedAt.toISOString(),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Phase 7.5 — Foyers (Households)                                     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Calcule le statut RSVP agrégé d'un foyer à partir des statuts bruts de ses
+ * membres (invariant Phase 7.5 : JAMAIS stocké en base, la source de vérité
+ * reste Guest.rsvpStatus — « maybe » est traité comme une absence de réponse).
+ *  · tous confirmés                     → all_confirmed
+ *  · tous déclinés                      → all_declined
+ *  · aucun confirmé (pending / maybe)   → none_confirmed
+ *  · mélange avec au moins 1 confirmé   → partial
+ * Un foyer vide est traité comme none_confirmed (aucune confirmation).
+ */
+export function computeHouseholdRsvpStatus(
+  statuses: GuestDTO["rsvpStatus"][]
+): HouseholdRsvpStatus {
+  const total = statuses.length;
+  if (total === 0) return "none_confirmed";
+  const confirmed = statuses.filter((s) => s === "confirmed").length;
+  const declined = statuses.filter((s) => s === "declined").length;
+  if (confirmed === total) return "all_confirmed";
+  if (declined === total) return "all_declined";
+  if (confirmed === 0) return "none_confirmed";
+  return "partial";
+}
+
+/**
+ * Foyer (avec ses invités inclus via Prisma) -> DTO client.
+ * Les invités conservent l'ordre fourni par la requête (createdAt asc :
+ * le membre principal `isPrimary` est créé en premier). Le statut RSVP
+ * agrégé est recalculé à chaque sérialisation — jamais persisté.
+ */
+export function toHouseholdDTO(h: {
+  id: string;
+  name: string;
+  email: string | null;
+  createdAt: Date;
+  guests?: {
+    id: string;
+    name: string;
+    email: string | null;
+    rsvpStatus: string;
+    tableNumber: number | null;
+    dietaryReqs: string | null;
+    guestToken: string;
+    emailSentAt: Date | null;
+    createdAt: Date;
+  }[];
+}): HouseholdDTO {
+  const guests = (h.guests ?? []).map(toGuestDTO);
+  return {
+    id: h.id,
+    name: h.name,
+    email: h.email,
+    guests,
+    rsvpStatus: computeHouseholdRsvpStatus(
+      guests.map((g) => g.rsvpStatus)
+    ),
+    createdAt: h.createdAt.toISOString(),
   };
 }
 
