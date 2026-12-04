@@ -22,7 +22,8 @@
 //     · manager     → ne voit QUE les mariages où il figure dans wedding_members
 //     · user        → aucun accès back-office
 //
-//  2) Tables métier (guests, invitations, media, program, ai_messages)
+//  2) Tables métier (guests, households, invitations, media, program,
+//     ai_messages)
 //     · SELECT  → membre du wedding_id parent (owner | planner | observer)
 //                 ou super_admin
 //     · UPDATE/DELETE → owner | planner du wedding_id parent, ou super_admin
@@ -71,7 +72,7 @@ model User {
 
   sessions      Session[]
   memberships   WeddingMember[]
-  ownedWeddings Wedding[] @relation("WeddingOwner")
+  ownedWeddings Wedding[]       @relation("WeddingOwner")
 
   @@map("users")
 }
@@ -90,24 +91,24 @@ model Session {
 
 /// LE tenant : un mariage. Le site public n'existe que si publié et actif.
 model Wedding {
-  id       String    @id @default(cuid())
-  name     String // ex. "Marie & Jean"
-  slug     String    @unique // URL publique : /m/{slug}
-  date     DateTime?
-  location String? // adresse / ville de réception
-  venueName String? @map("venue_name") // nom de la salle des fêtes
-  mapUrl   String?   @map("map_url") // lien iframe Google Maps du lieu
+  id              String    @id @default(cuid())
+  name            String // ex. "Marie & Jean"
+  slug            String    @unique // URL publique : /m/{slug}
+  date            DateTime?
+  location        String? // adresse / ville de réception
+  venueName       String?   @map("venue_name") // nom de la salle des fêtes
+  mapUrl          String?   @map("map_url") // lien iframe Google Maps du lieu
   // Numéro WhatsApp international (format wa.me, ex. 243810000000)
-  whatsappContact String? @map("whatsapp_contact")
+  whatsappContact String?   @map("whatsapp_contact")
   // Configuration visuelle du thème (JSON sérialisé : or/blanc/noir, typo, vibe)
-  themeConfig String? @map("theme_config")
+  themeConfig     String?   @map("theme_config")
   // Notes générales du programme rédigées par l'agent IA (outil
   // updateWeddingText) — visibles du gestionnaire, jamais du public.
-  programNotes String? @map("program_notes")
+  programNotes    String?   @map("program_notes")
   // Cycle de vie publication : "draft" | "published" (404 côté public si draft)
-  status      String    @default("draft")
+  status          String    @default("draft")
   // Modération Super Admin : null = actif, date de suspension sinon
-  suspendedAt DateTime? @map("suspended_at")
+  suspendedAt     DateTime? @map("suspended_at")
 
   ownerId String @map("owner_id")
   owner   User   @relation("WeddingOwner", fields: [ownerId], references: [id], onDelete: Cascade)
@@ -118,6 +119,7 @@ model Wedding {
 
   members     WeddingMember[]
   guests      Guest[]
+  households  Household[]
   invitations Invitation[]
   aiMessages  AiMessage[]
   media       Media[]
@@ -217,11 +219,53 @@ model WeddingTable {
   @@map("wedding_tables")
 }
 
+/// Foyers invités (Phase 7.5 — Modèle Household).
+/// Regroupe les invités vivant sous le même toit / conviés ensemble : une
+/// seule adresse de contact, des décisions RSVP souvent collectives et un
+/// placement à table homogène. INVARIANTS APPLICATIFS (src/lib/households.ts) :
+///  · le statut RSVP du foyer est TOUJOURS calculé depuis les invités
+///    (jamais stocké en base) ;
+///  · le placement à table reste porté par guests.table_number
+///    (rétrocompatibilité Phase 7) — moveHouseholdToTable écrit les invités
+///    du foyer en une seule transaction ;
+///  · la suppression d'un foyer cascade ses invités (cf. relation Guest).
+/// linked_household_id lie deux foyers inséparables (ex. grands-parents
+/// toujours invités avec leurs enfants) : référence optionnelle auto-référencée,
+/// diriger vers l'autre foyer — SetNull au DELETE (jamais de cascade
+/// auto-référencée, risque de boucle).
+model Household {
+  id                String      @id @default(cuid())
+  weddingId         String      @map("wedding_id")
+  wedding           Wedding     @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  /// Ex. "Famille Dupont" — affiché tel quel dans le dashboard et le plan de table.
+  name              String
+  /// Email de contact du foyer (courrier d'invitation / relances RSVP).
+  email             String?
+  /// Foyer inséparable (ex. "Famille Dupont" ↔ "Tante Hélène toujours avec eux").
+  linkedHouseholdId String?     @map("linked_household_id")
+  linkedHousehold   Household?  @relation("HouseholdLink", fields: [linkedHouseholdId], references: [id], onDelete: SetNull)
+  /// Inverse du lien (foyers qui déclarent CE foyer comme inséparable).
+  linkedBy          Household[] @relation("HouseholdLink")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  guests    Guest[]
+
+  @@index([weddingId])
+  @@index([linkedHouseholdId])
+  @@map("households")
+}
+
 /// Invités d'un mariage (scopés par wedding_id). Le guest_token permet le RSVP
 /// sans compte ; il est toujours vérifié conjointement avec le slug du mariage.
 /// tableNumber référence LOGIQUEMENT WeddingTable.number (pas de FK : un invité
 /// peut rester non placé) — la route PATCH d'invité vérifie l'existence de la
 /// table dans le tenant avant toute écriture.
+/// Phase 7.5 : un invité PEUT appartenir à un foyer (household_id nullable —
+/// les invités antérieurs au modèle restent valides sans foyer). is_primary
+/// désigne l'invité qui reçoit les emails du foyer ; les autres champs
+/// (is_child, age, meal_choice, needs_childcare, needs_highchair) enrichissent
+/// le logistique RSVP sans toucher au schéma existant (additif uniquement).
 model Guest {
   id          String    @id @default(cuid())
   weddingId   String    @map("wedding_id")
@@ -237,24 +281,39 @@ model Guest {
   // Date d'envoi de l'invitation par email (campagne)
   emailSentAt DateTime? @map("email_sent_at")
 
+  // ── Modèle Household (Phase 7.5) — STRICTEMENT ADDITIF ──────────────────
+  // Foyer d'appartenance (nullable : les invités historiques restent orphelins
+  // jusqu'au script de migration scripts/migrate-guests-to-households.ts).
+  householdId    String?    @map("household_id")
+  household      Household? @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  // Reçoit les emails du foyer (un seul par foyer, garanti applicativement).
+  isPrimary      Boolean    @default(false) @map("is_primary")
+  // Logistique enfants (menu enfant, chaise haute, garde).
+  isChild        Boolean    @default(false) @map("is_child")
+  age            Int?
+  mealChoice     String?    @map("meal_choice")
+  needsChildcare Boolean    @default(false) @map("needs_childcare")
+  needsHighchair Boolean    @default(false) @map("needs_highchair")
+
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@index([weddingId])
+  @@index([householdId])
   @@index([rsvpStatus])
   @@map("guests")
 }
 
 /// Designs et textes d'invitation générés par l'IA (scopés par wedding_id).
 model Invitation {
-  id          String   @id @default(cuid())
-  weddingId   String   @map("wedding_id")
-  wedding     Wedding  @relation(fields: [weddingId], references: [id], onDelete: Cascade)
-  title       String   @default("Invitation principale")
-  htmlContent String   @map("html_content")
+  id          String  @id @default(cuid())
+  weddingId   String  @map("wedding_id")
+  wedding     Wedding @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  title       String  @default("Invitation principale")
+  htmlContent String  @map("html_content")
   // Métadonnées de design (JSON sérialisé : palette, polices, style)
-  designMeta  String?  @map("design_meta")
-  isPrimary   Boolean  @default(false) @map("is_primary")
+  designMeta  String? @map("design_meta")
+  isPrimary   Boolean @default(false) @map("is_primary")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -265,14 +324,14 @@ model Invitation {
 
 /// Historique de conversation avec l'agent IA (scopé par wedding_id).
 model AiMessage {
-  id        String   @id @default(cuid())
-  weddingId String   @map("wedding_id")
-  wedding   Wedding  @relation(fields: [weddingId], references: [id], onDelete: Cascade)
+  id        String  @id @default(cuid())
+  weddingId String  @map("wedding_id")
+  wedding   Wedding @relation(fields: [weddingId], references: [id], onDelete: Cascade)
   // "user" | "assistant" | "system" | "tool"
   role      String
   content   String
   // Nom de l'outil appelé si role = "tool"
-  toolName  String?  @map("tool_name")
+  toolName  String? @map("tool_name")
 
   createdAt DateTime @default(now()) @map("created_at")
 
