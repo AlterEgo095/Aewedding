@@ -135,6 +135,39 @@ export type GuestDTO = {
   createdAt: string;
 };
 
+/* ------------------------------------------------------------------ */
+/* Phase 7.5 — Foyers (Households) : regroupement des invités          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Statut RSVP AGRÉGÉ d'un foyer — TOUJOURS calculé à la volée (invariant
+ * Phase 7.5 : aucune colonne en base, la source de vérité reste
+ * Guest.rsvpStatus).
+ *  · all_confirmed  → tous les membres confirmés
+ *  · all_declined   → tous les membres déclinés
+ *  · none_confirmed → aucun membre confirmé (pending / maybe / sans réponse)
+ *  · partial        → certains confirmés, d'autres non
+ */
+export type HouseholdRsvpStatus =
+  | "all_confirmed"
+  | "partial"
+  | "none_confirmed"
+  | "all_declined";
+
+/**
+ * Foyer du mariage (Phase 7.5) — unité d'affichage du dashboard et unité de
+ * placement du plan de table. `guests` suit l'ordre chronologique de
+ * création : le membre principal (`isPrimary`) est créé en premier.
+ */
+export type HouseholdDTO = {
+  id: string;
+  name: string;
+  email: string | null;
+  guests: GuestDTO[];
+  rsvpStatus: HouseholdRsvpStatus;
+  createdAt: string;
+};
+
 export type InvitationDTO = {
   id: string;
   title: string;

@@ -194,6 +194,62 @@ export const updateTableSchema = z
     message: "Aucune modification fournie.",
   });
 
+/* ------------------------------------------------------------------ */
+/* Phase 7.5 — Foyers (Households)                                     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Membre d'un foyer — schéma réutilisable (création de foyer, outil IA
+ * addGuestsBulk). `isPrimary` désigne le contact principal du foyer ;
+ * `isChild` + `age` alimentent l'affichage dashboard (badge « Enfant »)
+ * et les besoins logistiques (chaise haute, garderie).
+ */
+export const guestSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, "Le nom de l'invité est requis.")
+    .max(80, "Le nom ne peut pas dépasser 80 caractères."),
+  email: z.email("Adresse email invalide.").max(160).nullable().optional(),
+  isPrimary: z.boolean().optional(),
+  isChild: z.boolean().optional(),
+  age: z
+    .number("L'âge doit être un nombre.")
+    .int()
+    .min(0, "L'âge ne peut pas être négatif.")
+    .max(120, "L'âge ne peut pas dépasser 120.")
+    .nullable()
+    .optional(),
+});
+
+/** Création d'un foyer avec ses membres (au moins un invité). */
+export const householdCreateSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, "Le nom du foyer est requis.")
+    .max(100, "Le nom du foyer ne peut pas dépasser 100 caractères."),
+  guests: z
+    .array(guestSchema)
+    .min(1, "Un foyer doit contenir au moins un invité."),
+});
+
+/**
+ * Déplacement d'un foyer ENTIER vers une table du plan de table
+ * (tableNumber null = désassigner tous les membres).
+ * `tableNumber` doit référencer une table EXISTANTE du tenant : la vérification
+ * d'existence est faite dans l'action (contrainte applicative, pas de FK).
+ */
+export const householdMoveSchema = z.object({
+  householdId: z.string().cuid("Identifiant de foyer invalide."),
+  tableNumber: z
+    .number("Le numéro de table doit être un nombre.")
+    .int()
+    .min(1, "Le numéro de table doit être au moins 1.")
+    .max(30, "Le numéro de table ne peut pas dépasser 30.")
+    .nullable(),
+});
+
 /** Message envoyé à l'agent IA. */
 export const chatMessageSchema = z.object({
   message: z
@@ -368,6 +424,8 @@ export type AdminAssignManagerInput = z.infer<typeof adminAssignManagerSchema>;
 export type UpdateWeddingSettingsInput = z.infer<typeof updateWeddingSettingsSchema>;
 export type ProgramEventInput = z.infer<typeof programEventSchema>;
 export type ProgramEventUpdateInput = z.infer<typeof programEventUpdateSchema>;
+export type HouseholdCreateInput = z.infer<typeof householdCreateSchema>;
+export type HouseholdMoveInput = z.infer<typeof householdMoveSchema>;
 
 /** Transforme une ZodError en map champ -> message (première erreur par champ). */
 export function zodFieldErrors(error: z.ZodError): Record<string, string> {
