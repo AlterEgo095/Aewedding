@@ -113,6 +113,43 @@ Le script affiche un tableau source → cible par table ; tout écart est signal
 Sans données à migrer (base neuve) : créer le super admin avec
 `bun prisma/seed.ts` puis `docker compose up -d --build app`.
 
+### 5A-bis. Regroupement des invités en foyers (Phase 7.5)
+
+Depuis la Phase 7.5, les invités peuvent être regroupés en **foyers**
+(Household : invitations par foyer, RSVP agrégé, placement à table collectif).
+Les invités créés avant cette phase n'ont pas de foyer — le script de migration
+de données les regroupe par **nom de famille** (dernier mot du nom) :
+
+- invités homonymes de famille → 1 foyer commun (ex. "Dupont") ;
+- invité seul → foyer de 1 personne à son nom complet (ex. "Paul Martin") ;
+- le premier invité chronologique de chaque foyer devient "principal"
+  (destinataire des emails) ;
+- **idempotent** : relançable sans dupliquer (seuls les invités sans foyer sont
+  traités ; un nouveau invité homonyme est rattaché au foyer existant) ;
+- **isolation** : le regroupement est calculé par mariage, jamais entre tenants.
+
+```bash
+# Prérequis : la migration Prisma 20261204185504_add_household_model doit être
+# appliquée (docker compose : le service `migrate` le fait au démarrage).
+docker compose exec app bunx prisma migrate deploy
+
+# 1) Toujours commencer par le plan d'exécution (aucune écriture) :
+docker compose exec app bun scripts/migrate-guests-to-households.ts --dry-run
+
+# 2) Vérifier le regroupement proposé puis appliquer :
+docker compose exec app bun scripts/migrate-guests-to-households.ts
+
+# Variante PM2 (voie B) :
+DATABASE_URL="postgresql://ae_user:MOT_DE_PASSE@localhost:5432/ae_weddings" \
+  bun scripts/migrate-guests-to-households.ts --dry-run
+DATABASE_URL="postgresql://ae_user:MOT_DE_PASSE@localhost:5432/ae_weddings" \
+  bun scripts/migrate-guests-to-households.ts
+```
+
+Le script affiche, par mariage, chaque foyer proposé `[créé|existant]` avec ses
+membres et l'invité marqué `*` (principal). Un foyer peut être lié à un autre
+(inséparables) et ajusté depuis le dashboard gestionnaire.
+
 ### 6A. Maintenance
 
 ```bash

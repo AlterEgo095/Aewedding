@@ -14,6 +14,7 @@
     "db:sync-sqlite": "bun scripts/sync-sqlite-schema.ts",
     "db:migrate:deploy": "prisma migrate deploy",
     "db:migrate:from-sqlite": "bun scripts/migrate-sqlite-to-postgres.ts",
+    "db:migrate-households": "bun scripts/migrate-guests-to-households.ts",
     "db:migrate": "prisma migrate dev",
     "db:reset": "prisma migrate reset"
   },
