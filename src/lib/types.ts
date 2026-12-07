@@ -168,6 +168,19 @@ export type HouseholdDTO = {
   createdAt: string;
 };
 
+/**
+ * Résumé RSVP agrégé d'un foyer (getHouseholdRsvpStatus) — calculé À LA
+ * VOLÉE à chaque appel (invariant : jamais stocké en base). « maybe » est
+ * compté comme une absence de réponse (pending).
+ */
+export type HouseholdRsvpSummary = {
+  status: HouseholdRsvpStatus;
+  confirmedCount: number;
+  pendingCount: number;
+  declinedCount: number;
+  totalCount: number;
+};
+
 export type InvitationDTO = {
   id: string;
   title: string;

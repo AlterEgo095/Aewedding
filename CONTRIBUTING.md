@@ -107,3 +107,34 @@ via `src/lib/realtime.ts` :
    allowlist et test via `docs/SECURITY.md` §1.
 5. Stockage : toute lecture/écriture de fichier média passe par
    `getStorageProvider()` (`src/lib/storage/`) — jamais `fs` directement.
+
+## Phase 7.5 — Server Actions Foyers (`src/lib/households.ts`)
+
+Les actions Household appliquent la même discipline de sécurité que les
+route handlers : garde multi-tenant en première ligne, lookup filtré par
+tenant, erreur uniforme. L'identité est passée EXPLICITEMENT en premier
+paramètre (`userId`) — la route ou le contexte appelant fournit
+`requireUser().id` ; les suites Vitest appellent les fonctions directement
+avec des userId de fixtures (aucun mock de session). Invariant transversal :
+le statut RSVP d'un foyer est TOUJOURS calculé à la volée, jamais stocké.
+
+### `getHouseholdRsvpStatus(userId, weddingId, householdId)`
+
+Résumé RSVP agrégé d'un foyer. Ordre d'exécution strict :
+
+1. `assertWeddingRead(userId, weddingId)` EN PREMIÈRE ligne — aucun lookup
+   du foyer avant le garde (pas de leak de timing sur l'existence) ;
+2. lookup UNIQUE filtré par `{ id: householdId, weddingId }` avec include
+   `guests.rsvpStatus` — aucune requête secondaire ;
+3. `ApiError(404, "Foyer introuvable.")` UNIFORME : aucune distinction
+   « n'existe pas » / « appartient à un autre mariage » (pattern
+   `getGuestBySlugAndToken`, audité Phase 5 — pas d'énumération
+   inter-tenants) ;
+4. statut calculé via `computeHouseholdRsvpStatus()` (`src/lib/api-helpers.ts`,
+   réutilisée — jamais dupliquée) : `all_confirmed`, `all_declined`,
+   `none_confirmed` (aucun confirmé), `partial` ;
+5. retour `{ status, confirmedCount, pendingCount, declinedCount,
+   totalCount }` — « maybe » compté comme absence de réponse.
+
+Toute nouvelle action Household DOIT reproduire cet ordre :
+`assert → lookup filtré par tenant → calcul/écriture`.

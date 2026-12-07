@@ -19,13 +19,20 @@
  */
 
 import { db } from "@/lib/db";
-import { ApiError, assertWeddingWrite } from "@/lib/tenancy";
-import { toHouseholdDTO } from "@/lib/api-helpers";
+import {
+  ApiError,
+  assertWeddingRead,
+  assertWeddingWrite,
+} from "@/lib/tenancy";
+import {
+  computeHouseholdRsvpStatus,
+  toHouseholdDTO,
+} from "@/lib/api-helpers";
 import {
   householdCreateSchema,
   type HouseholdCreateInput,
 } from "@/lib/validators";
-import type { HouseholdDTO } from "@/lib/types";
+import type { GuestDTO, HouseholdDTO, HouseholdRsvpSummary } from "@/lib/types";
 
 /* ------------------------------------------------------------------ */
 /* 3b — createHouseholdWithGuests                                      */
@@ -102,4 +109,73 @@ export async function createHouseholdWithGuests(
   });
 
   return toHouseholdDTO({ ...created, guests: orderedGuests });
+}
+
+/* ------------------------------------------------------------------ */
+/* 3c — getHouseholdRsvpStatus                                         */
+/* ------------------------------------------------------------------ */
+
+/** Statuts RSVP valides — même normalisation que toGuestDTO. */
+const RSVP_STATUSES: readonly string[] = [
+  "pending",
+  "confirmed",
+  "declined",
+  "maybe",
+];
+
+/**
+ * Résumé RSVP agrégé d'un foyer — calculé À LA VOLÉE (invariant Phase 7.5 :
+ * jamais stocké en base).
+ *
+ * Pattern de sécurité (même famille que getGuestBySlugAndToken, audité
+ * Phase 5) :
+ *  1. assertWeddingRead(userId, weddingId) EN PREMIÈRE ligne — aucun lookup
+ *     du foyer avant le garde (pas de leak de timing sur l'existence) ;
+ *  2. lookup UNIQUE filtré par `{ id: householdId, weddingId }` — un foyer
+ *     d'un autre mariage est invisible pour cette requête (isolation portée
+ *     par la requête elle-même), statuts inclus (aucune requête secondaire) ;
+ *  3. ApiError 404 UNIFORME « Foyer introuvable » — aucune distinction
+ *     entre « n'existe pas » et « appartient à un autre mariage » (pas
+ *     d'énumération de foyers inter-tenants).
+ *
+ * « maybe » est compté comme une absence de réponse (pending) ; un statut
+ * inattendu en base est traité comme pending (jamais confirmé/décliné par
+ * défaut — même comportement que toGuestDTO).
+ */
+export async function getHouseholdRsvpStatus(
+  userId: string,
+  weddingId: string,
+  householdId: string
+): Promise<HouseholdRsvpSummary> {
+  // 1) Garde multi-tenant — première ligne absolue, avant tout lookup.
+  await assertWeddingRead(userId, weddingId);
+
+  // 2) Lookup unique, filtré par le tenant (isolation portée par la requête).
+  const household = await db.household.findFirst({
+    where: { id: householdId, weddingId },
+    include: { guests: { select: { rsvpStatus: true } } },
+  });
+
+  // 3) 404 uniforme : inexistant OU hors-tenant (aucun leak d'existence).
+  if (!household) {
+    throw new ApiError(404, "Foyer introuvable.");
+  }
+
+  // 4) + 5) Calcul à la volée : statut via computeHouseholdRsvpStatus (3a,
+  //    réutilisé — logique non dupliquée), comptes dérivés du même tableau.
+  const statuses: GuestDTO["rsvpStatus"][] = household.guests.map((guest) =>
+    RSVP_STATUSES.includes(guest.rsvpStatus)
+      ? (guest.rsvpStatus as GuestDTO["rsvpStatus"])
+      : "pending"
+  );
+
+  return {
+    status: computeHouseholdRsvpStatus(statuses),
+    confirmedCount: statuses.filter((s) => s === "confirmed").length,
+    pendingCount: statuses.filter(
+      (s) => s === "pending" || s === "maybe"
+    ).length,
+    declinedCount: statuses.filter((s) => s === "declined").length,
+    totalCount: statuses.length,
+  };
 }
