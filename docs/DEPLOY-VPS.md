@@ -437,6 +437,40 @@ la Phase 8 si des écritures concurrentes deviennent probables :
 - surveillance des logs PostgreSQL (`deadlock detected`) et des erreurs
   Prisma `P2034` côté application.
 
+## 8-ter. ⚠️ Migration corrective `wedding_tables` (drift Phase 7 résolu)
+
+Historique : la Phase 7 (commit `6a95d0b`) avait ajouté le modèle
+`WeddingTable` à `prisma/schema.prisma` et au miroir SQLite **sans**
+migration PostgreSQL committée. Le check CI « Migrate check »
+(`prisma migrate diff --from-migrations → --to-schema-datamodel`)
+échouait donc avec un drift (table + 2 index + FK manquants). La
+migration `20261207223000_add_wedding_tables` comble ce manque : DDL
+généré par `prisma migrate diff --from-empty` (naming Prisma exact),
+appliqué automatiquement par `docker compose` (service `migrate`).
+
+Deux cas possibles sur un VPS déjà déployé :
+
+- **Cas nominal** — la table n'existe pas encore en base (aucun `db
+  push` manuel n'a été exécuté depuis la Phase 7) : rien à faire, le
+  service `migrate` crée `wedding_tables` au prochain démarrage.
+  Vérification : `docker compose exec db psql -U ae_user ae_weddings -c
+  "\\d wedding_tables"`
+- **Cas db push manuel** — la table existe déjà (créée hors migrations,
+  ex. `prisma db push` exécuté à la main après la Phase 7) :
+  `prisma migrate deploy` échouerait (`relation already exists`).
+  Marquer la migration comme déjà appliquée SANS l'exécuter, depuis le
+  conteneur app :
+
+  ```bash
+  docker compose exec app bunx prisma migrate resolve --applied \
+    20261207223000_add_wedding_tables
+  ```
+
+  Puis vérifier que la structure de la table correspond bien au schéma
+  attendu : colonnes `number`, `label`, `capacity`, `sortOrder` (non
+  mappé — la colonne garde ce nom camelCase), unicité `(wedding_id,
+  number)` — cf. la migration `20261207223000_add_wedding_tables`.
+
 ## 9. Checklist post-déploiement
 
 - [ ] `docker compose ps` : tous les services healthy ; `migrate` Exit 0
@@ -449,3 +483,4 @@ la Phase 8 si des écritures concurrentes deviennent probables :
 - [ ] Sauvegardes programmées : `pg_dump` + dossier `uploads/`
 - [ ] Point §8 traité si le temps réel est requis dès le jour 1
 - [ ] Point §8-bis évalué si plusieurs gestionnaires modifient le même plan de table simultanément (note Phase 8)
+- [ ] Point §8-ter : migration `20261207223000_add_wedding_tables` appliquée OU marquée `--applied` (cas db push manuel)
