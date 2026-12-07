@@ -30,6 +30,7 @@ import {
 } from "@/lib/api-helpers";
 import {
   householdCreateSchema,
+  householdMoveSchema,
   type HouseholdCreateInput,
 } from "@/lib/validators";
 import type { GuestDTO, HouseholdDTO, HouseholdRsvpSummary } from "@/lib/types";
@@ -178,4 +179,90 @@ export async function getHouseholdRsvpStatus(
     declinedCount: statuses.filter((s) => s === "declined").length,
     totalCount: statuses.length,
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* 3d — moveHouseholdToTable                                           */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Déplace TOUS les membres d'un foyer vers une table du plan de table
+ * (`tableNumber` fourni) ou les libère (`tableNumber = null`).
+ *
+ * Pattern de sécurité (même famille que getHouseholdRsvpStatus) :
+ *  1. assertWeddingWrite(userId, weddingId) EN PREMIÈRE ligne — aucun
+ *     lookup avant le garde (owner / planner, observer exclu, bypass
+ *     super_admin) ;
+ *  2. validation Zod (householdMoveSchema : bornes 1-30 ou null) AVANT
+ *     toute écriture — un payload invalide ne touche pas la base ;
+ *  3. lookup UNIQUE du foyer filtré par `{ id: householdId, weddingId }` →
+ *     ApiError 404 UNIFORME « Foyer introuvable » (aucune distinction
+ *     entre « n'existe pas » et « hors-tenant », pas d'énumération
+ *     inter-tenants) ;
+ *  4. DANS la transaction : si `tableNumber !== null`, la WeddingTable
+ *     correspondante doit exister dans CE mariage (décision d'architecture
+ *     3d — robustesse) ; sinon ApiError 400 « Table {n} introuvable dans
+ *     ce mariage. ». Cohérent avec la FK logique `Guest.tableNumber` ↔
+ *     `WeddingTable.number` (Phase 7) : la suppression d'une table libère
+ *     ses invités — ce contrôle empêche de recréer l'état incohérent
+ *     « invités assignés à une table inexistante ». Vérification DANS la
+ *     transaction = pas de fenêtre de course (check-then-act atomique) ;
+ *  5. `tx.guest.updateMany` déplace tous les membres d'un seul énoncé ;
+ *     le `where` porte `householdId` ET `weddingId` (défense en profondeur :
+ *     les membres du foyer sont nécessairement du même mariage, la requête
+ *     le verrouille quand même).
+ *
+ * @returns `{ updatedGuestCount }` — nombre de membres déplacés/libérés
+ *          (résultat natif du updateMany).
+ */
+export async function moveHouseholdToTable(
+  userId: string,
+  weddingId: string,
+  householdId: string,
+  tableNumber: number | null
+): Promise<{ updatedGuestCount: number }> {
+  // 1) Garde multi-tenant — première ligne absolue, avant tout lookup.
+  await assertWeddingWrite(userId, weddingId);
+
+  // 2) Validation Zod AVANT toute écriture (bornes 1-30 ou null).
+  const parsed = householdMoveSchema.safeParse({ householdId, tableNumber });
+  if (!parsed.success) {
+    throw new ApiError(
+      400,
+      parsed.error.issues[0]?.message ?? "Payload du déplacement invalide."
+    );
+  }
+
+  // 3) Lookup unique du foyer, filtré par le tenant — 404 uniforme.
+  const household = await db.household.findFirst({
+    where: { id: householdId, weddingId },
+    select: { id: true },
+  });
+  if (!household) {
+    throw new ApiError(404, "Foyer introuvable.");
+  }
+
+  // 4) + 5) Transaction atomique : existence de la table (contrainte
+  //    applicative — pas de FK physique sur le numéro) puis déplacement
+  //    de tous les membres du foyer.
+  const result = await db.$transaction(async (tx) => {
+    if (parsed.data.tableNumber !== null) {
+      const table = await tx.weddingTable.findFirst({
+        where: { weddingId, number: parsed.data.tableNumber },
+        select: { id: true },
+      });
+      if (!table) {
+        throw new ApiError(
+          400,
+          `Table ${parsed.data.tableNumber} introuvable dans ce mariage.`
+        );
+      }
+    }
+    return tx.guest.updateMany({
+      where: { householdId, weddingId },
+      data: { tableNumber: parsed.data.tableNumber },
+    });
+  });
+
+  return { updatedGuestCount: result.count };
 }
