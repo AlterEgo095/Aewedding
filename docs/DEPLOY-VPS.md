@@ -414,6 +414,29 @@ ci-dessus et dans le compose). Adaptation à appliquer dans une prochaine
 étape d'infrastructure (rendre cette URL configurable via
 `NEXT_PUBLIC_SOCKET_URL`) — NE PAS déployer le realtime en prod avant.
 
+## 8-bis. ⚠️ Point de surveillance — concurrence sur WeddingTable (note Phase 8)
+
+Le déplacement d'un foyer vers une table (`moveHouseholdToTable`,
+Phase 7.5-3d) applique un pattern **check-then-act DANS une transaction** :
+la `WeddingTable` correspondante est vérifiée puis `guests.table_number`
+est écrit pour tous les membres du foyer, au sein de la même transaction
+applicative (aucune fenêtre de course applicative).
+
+Sur PostgreSQL, deux transactions concurrentes qui vérifient/déplacent —
+ou suppriment — LA MÊME table peuvent théoriquement s'inter-bloquer
+(deadlock) ; Prisma lèverait alors une erreur `P2034` (write conflict /
+deadlock detected) à l'appel.
+
+En pratique le risque est négligeable à court terme : un seul mariage actif
+par tenant, peu de gestionnaires simultanés sur le même plan de table.
+**Aucune mesure n'est requise aujourd'hui** — le point est documenté pour
+la Phase 8 si des écritures concurrentes deviennent probables :
+
+- verrouillage déterministe (ex. `SELECT ... FOR UPDATE` sur la
+  `WeddingTable` AVANT le `updateMany`) ou retry borné sur `P2034` ;
+- surveillance des logs PostgreSQL (`deadlock detected`) et des erreurs
+  Prisma `P2034` côté application.
+
 ## 9. Checklist post-déploiement
 
 - [ ] `docker compose ps` : tous les services healthy ; `migrate` Exit 0
@@ -425,3 +448,4 @@ ci-dessus et dans le compose). Adaptation à appliquer dans une prochaine
 - [ ] Voie B : `pm2 startup` actif (survit au reboot) + `pm2 monit`
 - [ ] Sauvegardes programmées : `pg_dump` + dossier `uploads/`
 - [ ] Point §8 traité si le temps réel est requis dès le jour 1
+- [ ] Point §8-bis évalué si plusieurs gestionnaires modifient le même plan de table simultanément (note Phase 8)
