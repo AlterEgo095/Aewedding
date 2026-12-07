@@ -118,6 +118,26 @@ paramètre (`userId`) — la route ou le contexte appelant fournit
 avec des userId de fixtures (aucun mock de session). Invariant transversal :
 le statut RSVP d'un foyer est TOUJOURS calculé à la volée, jamais stocké.
 
+### Tableau récapitulatif — les 3 Server Actions Foyers (Phase 7.5-3e)
+
+| Action | Signature | Garde | Rôle minimum | Lookup filtré | 404 uniforme |
+|---|---|---|---|---|---|
+| `createHouseholdWithGuests` | `(userId, weddingId, input)` | `assertWeddingWrite` | planner | n/a (création) | n/a |
+| `getHouseholdRsvpStatus` | `(userId, weddingId, householdId)` | `assertWeddingRead` | observer | `{ id, weddingId }` | oui |
+| `moveHouseholdToTable` | `(userId, weddingId, householdId, tableNumber)` | `assertWeddingWrite` | planner | `{ id, weddingId }` | oui |
+
+« Rôle minimum » = le plus bas niveau de `WeddingRole` autorisé : un
+`observer` est refusé en écriture (403) même sur son propre mariage ; le
+`super_admin` plateforme passe toujours (bypass modération). Un manager
+hors-tenant reçoit 403 sur le mariage étranger (garde) et 404 UNIFORME
+quand il référence une ressource étrangère avec son propre `weddingId`
+(lookup filtré — aucune énumération inter-tenants).
+
+La suite transversale `tests/households/cross-tenant-household.test.ts`
+(3e) prouve ces invariants sous les 5 configurations de rôle : owner,
+planner, observer, super_admin, manager hors-tenant — chaque test de
+refus vérifie l'état de la base APRÈS le throw (aucune écriture partielle).
+
 ### `getHouseholdRsvpStatus(userId, weddingId, householdId)`
 
 Résumé RSVP agrégé d'un foyer. Ordre d'exécution strict :
