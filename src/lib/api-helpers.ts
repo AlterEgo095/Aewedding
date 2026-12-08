@@ -10,6 +10,7 @@ import type {
   GuestDTO,
   HouseholdDTO,
   HouseholdRsvpStatus,
+  HouseholdsResponse,
   InvitationDTO,
   MediaDTO,
   ProgramEventDTO,
@@ -154,6 +155,13 @@ export function toProgramEventDTO(e: {
   };
 }
 
+/**
+ * Invité -> DTO client. Les champs foyer (isPrimary / isChild / age,
+ * Phase 7.5) sont STRICTEMENT ADDITIFS : remplis quand présents sur
+ * l'enregistrement source (les lignes Prisma `Guest` les portent tous) ;
+ * les appelants qui sérialisent des tranches réduites (portail, RT) ne
+ * passent PAS par ce sérialiseur — zéro régression sur leurs payloads.
+ */
 export function toGuestDTO(g: {
   id: string;
   name: string;
@@ -164,6 +172,9 @@ export function toGuestDTO(g: {
   guestToken: string;
   emailSentAt: Date | null;
   createdAt: Date;
+  isPrimary?: boolean;
+  isChild?: boolean;
+  age?: number | null;
 }): GuestDTO {
   const status = ["pending", "confirmed", "declined", "maybe"].includes(g.rsvpStatus)
     ? (g.rsvpStatus as GuestDTO["rsvpStatus"])
@@ -178,6 +189,9 @@ export function toGuestDTO(g: {
     guestToken: g.guestToken,
     emailSentAt: g.emailSentAt ? g.emailSentAt.toISOString() : null,
     createdAt: g.createdAt.toISOString(),
+    ...(g.isPrimary !== undefined ? { isPrimary: g.isPrimary } : {}),
+    ...(g.isChild !== undefined ? { isChild: g.isChild } : {}),
+    ...(g.age !== undefined ? { age: g.age } : {}),
   };
 }
 
@@ -249,6 +263,9 @@ export function toHouseholdDTO(h: {
     guestToken: string;
     emailSentAt: Date | null;
     createdAt: Date;
+    isPrimary?: boolean;
+    isChild?: boolean;
+    age?: number | null;
   }[];
 }): HouseholdDTO {
   const guests = (h.guests ?? []).map(toGuestDTO);
@@ -281,6 +298,48 @@ export function toInvitationDTO(i: {
     isPrimary: i.isPrimary,
     createdAt: i.createdAt.toISOString(),
     updatedAt: i.updatedAt.toISOString(),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Phase 7.5-4a — Lecture bulk des foyers (dashboard par foyer)         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Charge TOUS les foyers d'un mariage + les invités non regroupés en
+ * EXACTEMENT 2 requêtes plates (zéro N+1 — règle Phase 7.5-4a) :
+ *  1. household.findMany + include guests  (les membres arrivent triés :
+ *     isPrimary desc = contact d'abord, puis chronologique) ;
+ *  2. guest.findMany { householdId: null } (orphelins — conservés, jamais
+ *     perdus : cf. décision D6, la réassignation hors périmètre 4a).
+ *
+ * Le statut RSVP agrégé de chaque foyer est calculé EN JS via
+ * toHouseholdDTO → computeHouseholdRsvpStatus (invariant : jamais stocké).
+ * Testable sans mock d'auth (l'identité est vérifiée par l'appelant :
+ * la route handler enchaîne requireUser() puis assertWeddingRead).
+ */
+export async function loadHouseholdsWithRsvp(
+  weddingId: string
+): Promise<HouseholdsResponse> {
+  const [households, orphans] = await Promise.all([
+    db.household.findMany({
+      where: { weddingId },
+      include: {
+        guests: {
+          orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }],
+        },
+      },
+      orderBy: { name: "asc" },
+    }),
+    db.guest.findMany({
+      where: { weddingId, householdId: null },
+      orderBy: { createdAt: "asc" },
+    }),
+  ]);
+
+  return {
+    households: households.map(toHouseholdDTO),
+    orphans: orphans.map(toGuestDTO),
   };
 }
 

@@ -118,13 +118,29 @@ paramètre (`userId`) — la route ou le contexte appelant fournit
 avec des userId de fixtures (aucun mock de session). Invariant transversal :
 le statut RSVP d'un foyer est TOUJOURS calculé à la volée, jamais stocké.
 
-### Tableau récapitulatif — les 3 Server Actions Foyers (Phase 7.5-3e)
+### Tableau récapitulatif — les 5 Server Actions Foyers (Phase 7.5-3e + 4a)
 
 | Action | Signature | Garde | Rôle minimum | Lookup filtré | 404 uniforme |
 |---|---|---|---|---|---|
 | `createHouseholdWithGuests` | `(userId, weddingId, input)` | `assertWeddingWrite` | planner | n/a (création) | n/a |
 | `getHouseholdRsvpStatus` | `(userId, weddingId, householdId)` | `assertWeddingRead` | observer | `{ id, weddingId }` | oui |
 | `moveHouseholdToTable` | `(userId, weddingId, householdId, tableNumber)` | `assertWeddingWrite` | planner | `{ id, weddingId }` | oui |
+| `addGuestToHousehold` | `(userId, weddingId, householdId, guestInput)` | `assertWeddingWrite` | planner | `{ id, weddingId }` | oui |
+| `deleteHousehold` | `(userId, weddingId, householdId)` | `assertWeddingWrite` | planner | `{ id, weddingId }` | oui |
+
+Notes 4a : `addGuestToHousehold` force `isPrimary: false` (le contact
+principal d'un foyer est posé à la création) et laisse le guestToken au
+défaut Prisma (`@default(uuid())` — assertion dans les tests, P1).
+`deleteHousehold` supprime le foyer ET ses membres en transaction (cascade
+explicite, retour `{ deletedGuestCount }` ; un foyer vide se supprime sans
+erreur, `deletedGuestCount = 0`).
+
+HORS PÉRIMÈTRE 4a : `assignGuestToHousehold` (réassignation d'un invité
+existant vers un foyer, sans duplication) — à implémenter en 4b/5 ; elle
+PRÉSERVERA le `guestToken` du guest déplacé (le lien d'invitation personnel
+ne doit jamais changer). En attendant, « Créer un nouveau foyer avec cet
+invité » du dashboard duplique l'invité (une copie rejoint le nouveau foyer,
+l'original reste orphelin) — comportement assumé, documenté dans l'UI.
 
 « Rôle minimum » = le plus bas niveau de `WeddingRole` autorisé : un
 `observer` est refusé en écriture (403) même sur son propre mariage ; le
