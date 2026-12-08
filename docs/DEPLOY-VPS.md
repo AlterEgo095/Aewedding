@@ -471,6 +471,17 @@ Deux cas possibles sur un VPS déjà déployé :
   mappé — la colonne garde ce nom camelCase), unicité `(wedding_id,
   number)` — cf. la migration `20261207223000_add_wedding_tables`.
 
+## 8-quater. ⚠️ Note performance — lecture bulk des foyers (Phase 7.5-4a)
+
+`GET /api/weddings/[weddingId]/households` charge TOUS les foyers + leurs
+membres + les orphelins en 2 requêtes plates (zéro N+1) et le dashboard
+re-fetch la liste complète après chaque mutation (pas d'optimistic). Pour
+un mariage de taille usuelle (≤ 300 foyers) c'est une réponse unique et
+rapide. **Si un mariage dépasse 300 foyers, envisager une pagination ou un
+optimistic update pour le re-fetch** — à évaluer avec des métriques réelles
+avant d'ajouter de la complexité (le payload reste borné : foyers × membres
+moyens, quelques centaines de Ko au pire).
+
 ## 9. Checklist post-déploiement
 
 - [ ] `docker compose ps` : tous les services healthy ; `migrate` Exit 0

@@ -133,6 +133,18 @@ export type GuestDTO = {
   guestToken: string;
   emailSentAt: string | null;
   createdAt: string;
+  /* ---------------------------------------------------------------- */
+  /* Phase 7.5-4a — champs foyer, STRICTEMENT ADDITIFS (optionnels) :   */
+  /* remplis par toGuestDTO quand présents sur l'enregistrement Prisma. */
+  /* Le portail public continue d'utiliser PortalGuestDTO — zéro        */
+  /* régression sur les payloads existants.                             */
+  /* ---------------------------------------------------------------- */
+  /** Contact principal du foyer (destinataire des emails). */
+  isPrimary?: boolean;
+  /** Membre enfant (menu enfant, chaise haute, garde). */
+  isChild?: boolean;
+  /** Âge déclaré (logistique) — null si non renseigné ou adulte. */
+  age?: number | null;
 };
 
 /* ------------------------------------------------------------------ */
@@ -179,6 +191,18 @@ export type HouseholdRsvpSummary = {
   pendingCount: number;
   declinedCount: number;
   totalCount: number;
+};
+
+/**
+ * Charge utile de GET /api/weddings/[weddingId]/households (Phase 7.5-4a) —
+ * lecture bulk en 2 requêtes plates (zéro N+1) : les foyers du mariage
+ * (RSVP agrégé calculé à la volée) + les invités non regroupés.
+ */
+export type HouseholdsResponse = {
+  /** Foyers du mariage, triés par nom (ordre alphabétique). */
+  households: HouseholdDTO[];
+  /** Invités sans foyer (householdId null) — conservés, jamais perdus. */
+  orphans: GuestDTO[];
 };
 
 export type InvitationDTO = {

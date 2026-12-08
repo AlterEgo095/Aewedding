@@ -235,6 +235,18 @@ export const householdCreateSchema = z.object({
 });
 
 /**
+ * Ajout d'un invité À UN FOYER EXISTANT (Phase 7.5-4a) — guestSchema sans
+ * `isPrimary` (l'action force `isPrimary: false` : le contact principal
+ * d'un foyer est posé à la création, jamais via cet ajout) + `householdId`
+ * dans le même objet validé par UN SEUL safeParse.
+ */
+export const guestAddSchema = guestSchema
+  .omit({ isPrimary: true })
+  .extend({
+    householdId: z.string().cuid("Identifiant de foyer invalide."),
+  });
+
+/**
  * Déplacement d'un foyer ENTIER vers une table du plan de table
  * (tableNumber null = désassigner tous les membres).
  * `tableNumber` doit référencer une table EXISTANTE du tenant : la vérification
@@ -426,6 +438,7 @@ export type ProgramEventInput = z.infer<typeof programEventSchema>;
 export type ProgramEventUpdateInput = z.infer<typeof programEventUpdateSchema>;
 export type HouseholdCreateInput = z.infer<typeof householdCreateSchema>;
 export type HouseholdMoveInput = z.infer<typeof householdMoveSchema>;
+export type GuestAddInput = z.infer<typeof guestAddSchema>;
 
 /** Transforme une ZodError en map champ -> message (première erreur par champ). */
 export function zodFieldErrors(error: z.ZodError): Record<string, string> {

@@ -26,11 +26,14 @@ import {
 } from "@/lib/tenancy";
 import {
   computeHouseholdRsvpStatus,
+  toGuestDTO,
   toHouseholdDTO,
 } from "@/lib/api-helpers";
 import {
+  guestAddSchema,
   householdCreateSchema,
   householdMoveSchema,
+  type GuestAddInput,
   type HouseholdCreateInput,
 } from "@/lib/validators";
 import type { GuestDTO, HouseholdDTO, HouseholdRsvpSummary } from "@/lib/types";
@@ -265,4 +268,145 @@ export async function moveHouseholdToTable(
   });
 
   return { updatedGuestCount: result.count };
+}
+
+/* ------------------------------------------------------------------ */
+/* 4a — addGuestToHousehold                                            */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Ajoute UN invité à un foyer EXISTANT (Phase 7.5-4a — bouton
+ * « Ajouter un invité » du dashboard par foyer).
+ *
+ * Pattern de sécurité (même famille que moveHouseholdToTable) :
+ *  1. assertWeddingWrite(userId, weddingId) EN PREMIÈRE ligne — aucun
+ *     lookup avant le garde (owner / planner, observer exclu, bypass
+ *     super_admin) ;
+ *  2. validation Zod (guestAddSchema : identité + isChild/age +
+ *     householdId cuid) AVANT toute écriture — un payload invalide ne
+ *     touche pas la base ;
+ *  3. lookup UNIQUE du foyer filtré par `{ id: householdId, weddingId }` →
+ *     ApiError 404 UNIFORME « Foyer introuvable » (aucune distinction
+ *     entre « n'existe pas » et « hors-tenant », pas d'énumération
+ *     inter-tenants) ;
+ *  4. transaction atomique : création du Guest rattaché au foyer, avec
+ *     `isPrimary: false` FORCÉ (le contact principal d'un foyer est posé
+ *     à la création et ne change pas via cet ajout) ;
+ *  5. guestToken : aucune génération côté action — le schéma Prisma porte
+ *     `@default(uuid())` (vérifié par assertion dans tests/households/
+ *     household-crud.test.ts, décision P1).
+ *
+ * L'email du foyer n'est PAS modifié (il reste celui posé à la création).
+ *
+ * @returns GuestDTO (champs foyer isPrimary/isChild/age remplis).
+ */
+export async function addGuestToHousehold(
+  userId: string,
+  weddingId: string,
+  householdId: string,
+  // Nullabilité alignée sur guestAddSchema (guestSchema : email/age
+  // nullable + optional) — l'action normalise vers null à l'écriture.
+  guestInput: {
+    name: string;
+    email?: string | null;
+    isChild?: boolean;
+    age?: number | null;
+  }
+): Promise<GuestDTO> {
+  // 1) Garde multi-tenant — première ligne absolue, avant tout lookup.
+  await assertWeddingWrite(userId, weddingId);
+
+  // 2) Validation Zod AVANT toute écriture — householdId est validé dans le
+  //    MÊME safeParse (décision D4 : guestAddSchema = guestSchema.omit
+  //    ({ isPrimary }) + householdId cuid).
+  const parsed = guestAddSchema.safeParse({ ...guestInput, householdId });
+  if (!parsed.success) {
+    throw new ApiError(
+      400,
+      parsed.error.issues[0]?.message ?? "Payload de l'invité invalide."
+    );
+  }
+
+  // 3) Lookup unique du foyer, filtré par le tenant — 404 uniforme.
+  const household = await db.household.findFirst({
+    where: { id: householdId, weddingId },
+    select: { id: true },
+  });
+  if (!household) {
+    throw new ApiError(404, "Foyer introuvable.");
+  }
+
+  // 4) Transaction atomique : le guest est créé rattaché au foyer,
+  //    isPrimary FORCÉ à false (invariant — cf. docstring).
+  const created = await db.$transaction(async (tx) =>
+    tx.guest.create({
+      data: {
+        weddingId,
+        householdId,
+        name: parsed.data.name,
+        email: parsed.data.email ?? null,
+        isPrimary: false,
+        isChild: parsed.data.isChild ?? false,
+        age: parsed.data.age ?? null,
+      },
+    })
+  );
+
+  // 5) Sérialisation : toGuestDTO remplit isPrimary / isChild / age.
+  return toGuestDTO(created);
+}
+
+/* ------------------------------------------------------------------ */
+/* 4a — deleteHousehold                                                */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Supprime un foyer ET tous ses membres (cascade explicite, Phase 7.5-4a —
+ * bouton « Supprimer le foyer » du dashboard par foyer).
+ *
+ * Pattern de sécurité (même famille que moveHouseholdToTable) :
+ *  1. assertWeddingWrite(userId, weddingId) EN PREMIÈRE ligne ;
+ *  2. lookup UNIQUE du foyer filtré par `{ id: householdId, weddingId }` →
+ *     ApiError 404 UNIFORME ;
+ *  3. transaction atomique : guest.deleteMany portant `householdId` ET
+ *     `weddingId` (défense en profondeur : les membres du foyer sont
+ *     nécessairement du même mariage, la requête le verrouille quand
+ *     même), PUIS household.delete. La relation Prisma onDelete: Cascade
+ *     aurait suffi, mais le deleteMany explicite renvoie le NOMBRE de
+ *     membres supprimés (charge utile du retour UI).
+ *
+ * Cas limite DÉLIBÉRÉ : un foyer vide (0 membre) se supprime sans erreur —
+ * `deletedGuestCount = 0`, aucun throw (cohérent avec l'UI qui liste les
+ * foyers quel que soit leur effectif).
+ *
+ * @returns `{ deletedGuestCount }` — nombre de membres supprimés avec le
+ *          foyer (0 pour un foyer vide).
+ */
+export async function deleteHousehold(
+  userId: string,
+  weddingId: string,
+  householdId: string
+): Promise<{ deletedGuestCount: number }> {
+  // 1) Garde multi-tenant — première ligne absolue, avant tout lookup.
+  await assertWeddingWrite(userId, weddingId);
+
+  // 2) Lookup unique du foyer, filtré par le tenant — 404 uniforme.
+  const household = await db.household.findFirst({
+    where: { id: householdId, weddingId },
+    select: { id: true },
+  });
+  if (!household) {
+    throw new ApiError(404, "Foyer introuvable.");
+  }
+
+  // 3) Transaction atomique : membres d'abord (compte), puis foyer.
+  const deletedGuestCount = await db.$transaction(async (tx) => {
+    const removed = await tx.guest.deleteMany({
+      where: { householdId, weddingId },
+    });
+    await tx.household.delete({ where: { id: household.id } });
+    return removed.count;
+  });
+
+  return { deletedGuestCount };
 }
