@@ -118,7 +118,7 @@ paramètre (`userId`) — la route ou le contexte appelant fournit
 avec des userId de fixtures (aucun mock de session). Invariant transversal :
 le statut RSVP d'un foyer est TOUJOURS calculé à la volée, jamais stocké.
 
-### Tableau récapitulatif — les 5 Server Actions Foyers (Phase 7.5-3e + 4a)
+### Tableau récapitulatif — les 5 Server Actions Foyers (Phase 7.5-3e + 4a) + export CSV foyer (4b)
 
 | Action | Signature | Garde | Rôle minimum | Lookup filtré | 404 uniforme |
 |---|---|---|---|---|---|
@@ -127,6 +127,13 @@ le statut RSVP d'un foyer est TOUJOURS calculé à la volée, jamais stocké.
 | `moveHouseholdToTable` | `(userId, weddingId, householdId, tableNumber)` | `assertWeddingWrite` | planner | `{ id, weddingId }` | oui |
 | `addGuestToHousehold` | `(userId, weddingId, householdId, guestInput)` | `assertWeddingWrite` | planner | `{ id, weddingId }` | oui |
 | `deleteHousehold` | `(userId, weddingId, householdId)` | `assertWeddingWrite` | planner | `{ id, weddingId }` | oui |
+| `GET .../households/[id]/export` | `(userId, weddingId, householdId)` | `assertWeddingRead` | observer | `{ id, householdId, weddingId }` | oui |
+
+Note 4b : la dernière ligne est la ROUTE d'export CSV d'un foyer (lecture,
+aucune mutation) — réutilise le générateur CSV Phase 7 (`src/lib/csv.ts` :
+BOM UTF-8, séparateur `;`, échappement — logique non dupliquée), une ligne
+par invité, liens d'invitation tokenisés via `resolvePublicBaseUrl`
+(`NEXT_PUBLIC_APP_URL` sinon origine de la requête).
 
 Notes 4a : `addGuestToHousehold` force `isPrimary: false` (le contact
 principal d'un foyer est posé à la création) et laisse le guestToken au

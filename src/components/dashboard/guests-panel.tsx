@@ -412,24 +412,50 @@ function HouseholdCard({
         )
       ) : null}
 
-      {/* Actions du foyer (observer exclu — décision D10) */}
-      {canWrite ? (
-        <div className="flex items-center justify-between gap-2 border-t border-gold/10 px-4 py-2.5">
+      {/* Actions du foyer — les écritures restent observer-exclues (décision
+          D10) ; « Exporter » est une LECTURE (assertWeddingRead côté route) :
+          visible pour tout membre, sans confirmation (aucune mutation) —
+          téléchargement natif Phase 7.5-4b. */}
+      <div className="flex items-center justify-between gap-2 border-t border-gold/10 px-4 py-2.5">
+        {canWrite ? (
           <AeButton variant="ghost" size="sm" onClick={onAddGuest}>
             <UserPlus aria-hidden />
             Ajouter un invité
           </AeButton>
+        ) : (
+          <span className="text-xs italic text-muted-foreground">
+            Lecture seule
+          </span>
+        )}
+        <div className="flex items-center gap-2">
           <AeButton
             variant="ghost"
             size="sm"
-            onClick={onDeleteRequest}
-            className="hover:bg-destructive/10 hover:text-destructive"
+            onClick={() =>
+              window.open(
+                `/api/weddings/${wedding.id}/households/${household.id}/export`,
+                "_blank",
+                "noopener"
+              )
+            }
+            aria-label={`Exporter le foyer ${household.name} en CSV`}
           >
-            <Trash2 aria-hidden />
-            Supprimer le foyer
+            <Download aria-hidden />
+            Exporter
           </AeButton>
+          {canWrite ? (
+            <AeButton
+              variant="ghost"
+              size="sm"
+              onClick={onDeleteRequest}
+              className="hover:bg-destructive/10 hover:text-destructive"
+            >
+              <Trash2 aria-hidden />
+              Supprimer le foyer
+            </AeButton>
+          ) : null}
         </div>
-      ) : null}
+      </div>
     </li>
   );
 }
