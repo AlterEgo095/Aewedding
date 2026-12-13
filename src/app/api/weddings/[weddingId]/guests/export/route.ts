@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { db } from "@/lib/db";
 import { apiErrorResponse, requireUser } from "@/lib/api-helpers";
+import { buildCsv, csvCell, RSVP_LABELS } from "@/lib/csv";
 import { assertWeddingRead } from "@/lib/tenancy";
 
 /**
@@ -16,24 +17,10 @@ import { assertWeddingRead } from "@/lib/tenancy";
  * (capacité d'accès du portail) : c'est précisément l'objet de l'export
  * (diffuser les liens aux invités), d'où son inclusion volontaire ici.
  * GET ne nécessite pas de garde CSRF (aucune mutation).
+ *
+ * 7.5-4b : la logique CSV (csvCell / RSVP_LABELS / BOM-;-CRLF) vit dans
+ * src/lib/csv.ts, partagée avec l'export par foyer — NON dupliquée ici.
  */
-const RSVP_LABELS: Record<string, string> = {
-  pending: "En attente",
-  confirmed: "Confirmé",
-  maybe: "Peut-être",
-  declined: "Décliné",
-};
-
-/** Échappe une valeur CSV : quotes doublées, guillemets si séparateur/retour. */
-function csvCell(value: string | number | null | undefined): string {
-  const raw = value === null || value === undefined ? "" : String(value);
-  if (raw === "") return "";
-  if (/[;"\r\n]/.test(raw)) {
-    return `"${raw.replace(/"/g, '""')}"`;
-  }
-  return raw;
-}
-
 const DATE_FMT = new Intl.DateTimeFormat("fr-FR", {
   day: "numeric",
   month: "short",
@@ -79,7 +66,7 @@ export async function GET(
       "Lien d'invitation",
       "Email envoyé le",
       "Ajouté le",
-    ].join(";");
+    ];
 
     const rows = guests.map((g) =>
       [
@@ -93,11 +80,10 @@ export async function GET(
         ),
         csvCell(formatDate(g.emailSentAt?.toISOString() ?? null)),
         csvCell(formatDate(g.createdAt.toISOString())),
-      ].join(";")
+      ]
     );
 
-    // BOM UTF-8 : Excel (FR) reconnaît l'encodage et le séparateur `;`.
-    const csv = "\uFEFF" + [header, ...rows].join("\r\n") + "\r\n";
+    const csv = buildCsv(header, rows);
 
     return new NextResponse(csv, {
       status: 200,
