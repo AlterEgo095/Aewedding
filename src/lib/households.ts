@@ -215,6 +215,11 @@ export async function getHouseholdRsvpStatus(
  *     les membres du foyer sont nécessairement du même mariage, la requête
  *     le verrouille quand même).
  *
+ * `tableNumber` accepte AUSSI `undefined` (extension Phase 7.5-5) : la route
+ * /move transmet le corps brut et UN SEUL safeParse (householdMoveSchema,
+ * `tableNumber` nullable non-optionnel) produit l'ApiError 400 — pas de
+ * double validation route + lib.
+ *
  * @returns `{ updatedGuestCount }` — nombre de membres déplacés/libérés
  *          (résultat natif du updateMany).
  */
@@ -222,7 +227,7 @@ export async function moveHouseholdToTable(
   userId: string,
   weddingId: string,
   householdId: string,
-  tableNumber: number | null
+  tableNumber: number | null | undefined
 ): Promise<{ updatedGuestCount: number }> {
   // 1) Garde multi-tenant — première ligne absolue, avant tout lookup.
   await assertWeddingWrite(userId, weddingId);
@@ -409,4 +414,138 @@ export async function deleteHousehold(
   });
 
   return { deletedGuestCount };
+}
+
+/* ------------------------------------------------------------------ */
+/* 5 — reconcileHouseholdTables                                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Réunifie les foyers DISPERSÉS d'un mariage (Phase 7.5-5, décision D-B) —
+ * héritage de Phase 7 où le placement individuel a pu séparer les membres
+ * d'un même foyer sur plusieurs tables (ou « table + non placé »).
+ *
+ * DÉFINITION « dispersé » (règle Étape 5) : les membres du foyer portent
+ * ≥ 2 valeurs DISTINCTES de `tableNumber`, `null` comptant comme une valeur
+ * (ex. {1, 3} dispersé ; {1, 1} cohérent ; {null, null} cohérent ; {1, null}
+ * dispersé).
+ *
+ * TABLE CIBLE (déterministe, règle A5) :
+ *  · la table du membre PRINCIPAL (`isPrimary`) SI NON-NULL — le primary est
+ *    TOUJOURS la référence de réunification, quelle que soit la fréquence des
+ *    autres tables (ex. Jean@1, Marie@2, Paul@3 → cible 1 : le primary
+ *    gagne, pas la table la plus fréquente) ;
+ *  · SINON la table la plus fréquente parmi les membres ; en cas d'ÉGALITÉ,
+ *    le PLUS PETIT numéro (déterministe, pas d'ambiguïté).
+ *
+ * SKIP (foyer laissé INTACT, non compté dans le retour) :
+ *  · foyer cohérent (1 seule valeur distincte) ou vide ;
+ *  · table cible qui n'existe plus dans ce mariage (supprimée depuis Phase 7)
+ *    — on ne recrée pas l'état « invités sur table inexistante ».
+ *
+ * Pattern de sécurité (même discipline que moveHouseholdToTable) :
+ *  1. assertWeddingWrite(userId, weddingId) EN PREMIÈRE ligne (observer
+ *     exclu, bypass super_admin) ;
+ *  2. lecture en 2 requêtes plates (foyers+membres, numéros de tables
+ *     existantes) — la décision de réunification est calculée en JS ;
+ *  3. UNE SEULE transaction contenant N `updateMany` sur
+ *     `{ householdId, weddingId }` (défense en profondeur, même where que
+ *     moveHouseholdToTable) — atomicité : tout ou rien ;
+ *  4. garde-fou volumétrique (A6) : si N > 50, `console.warn` avec le
+ *     nombre de foyers traités (signal de diagnostic post-déploiement,
+ *     SANS blocage ni chunking — feature creep interdit).
+ *
+ * IDEMPOTENT : un deuxième appel consécutif renvoie
+ * `{ reconciledHouseholds: 0 }` (plus aucun foyer dispersé).
+ *
+ * @returns `{ reconciledHouseholds }` — nombre de foyers réellement réunifiés.
+ */
+export async function reconcileHouseholdTables(
+  userId: string,
+  weddingId: string
+): Promise<{ reconciledHouseholds: number }> {
+  // 1) Garde multi-tenant — première ligne absolue, avant toute lecture.
+  await assertWeddingWrite(userId, weddingId);
+
+  // 2) Lecture plate du décor : foyers + membres (tableNumber / isPrimary
+  //    uniquement) et numéros de tables EXISTANTES du mariage.
+  const [households, existingTables] = await Promise.all([
+    db.household.findMany({
+      where: { weddingId },
+      select: {
+        id: true,
+        guests: {
+          select: { tableNumber: true, isPrimary: true },
+          orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }],
+        },
+      },
+    }),
+    db.weddingTable.findMany({
+      where: { weddingId },
+      select: { number: true },
+    }),
+  ]);
+  const existingNumbers = new Set(existingTables.map((t) => t.number));
+
+  // 3) Décision en JS : pour chaque foyer, dispersé ? table cible ?
+  const moves: { householdId: string; target: number }[] = [];
+  for (const household of households) {
+    const members = household.guests;
+    if (members.length < 2) continue; // foyer vide ou mono-membre : jamais dispersé
+
+    const distinct = new Set(members.map((m) => m.tableNumber));
+    if (distinct.size < 2) continue; // cohérent (y compris tout null)
+
+    // Règle A5 : le PRIMARY est la référence s'il a une table.
+    const primary = members.find((m) => m.isPrimary);
+    let target: number | null = primary?.tableNumber ?? null;
+
+    if (target === null) {
+      // Sinon : table la plus fréquente ; égalité → PLUS PETIT numéro.
+      const counts = new Map<number, number>();
+      for (const m of members) {
+        if (m.tableNumber === null) continue;
+        counts.set(m.tableNumber, (counts.get(m.tableNumber) ?? 0) + 1);
+      }
+      if (counts.size === 0) continue; // tout null + 1 seule valeur distincte impossible ici (défense)
+      let best = -1;
+      let bestCount = -1;
+      for (const [number, count] of counts) {
+        if (count > bestCount || (count === bestCount && number < best)) {
+          best = number;
+          bestCount = count;
+        }
+      }
+      target = best;
+    }
+
+    if (target === null) continue;
+    // Skip si la table cible n'existe plus (foyer laissé intact).
+    if (!existingNumbers.has(target)) continue;
+
+    moves.push({ householdId: household.id, target });
+  }
+
+  if (moves.length === 0) {
+    return { reconciledHouseholds: 0 };
+  }
+
+  // 4) UNE SEULE transaction : N updateMany — tout ou rien.
+  await db.$transaction(async (tx) => {
+    for (const move of moves) {
+      await tx.guest.updateMany({
+        where: { householdId: move.householdId, weddingId },
+        data: { tableNumber: move.target },
+      });
+    }
+  });
+
+  // 5) Garde-fou volumétrique A6 : signal de diagnostic, sans blocage.
+  if (moves.length > 50) {
+    console.warn(
+      `[reconcile] ${moves.length} foyers réunifiés en une seule transaction (>50) — surveiller la latence de la requête.`
+    );
+  }
+
+  return { reconciledHouseholds: moves.length };
 }

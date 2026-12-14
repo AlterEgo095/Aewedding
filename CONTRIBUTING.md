@@ -127,6 +127,8 @@ le statut RSVP d'un foyer est TOUJOURS calculé à la volée, jamais stocké.
 | `moveHouseholdToTable` | `(userId, weddingId, householdId, tableNumber)` | `assertWeddingWrite` | planner | `{ id, weddingId }` | oui |
 | `addGuestToHousehold` | `(userId, weddingId, householdId, guestInput)` | `assertWeddingWrite` | planner | `{ id, weddingId }` | oui |
 | `deleteHousehold` | `(userId, weddingId, householdId)` | `assertWeddingWrite` | planner | `{ id, weddingId }` | oui |
+| `POST .../households/[id]/move` | `(userId, weddingId, householdId, tableNumber)` | `assertWeddingWrite` | planner | `{ id, weddingId }` | oui |
+| `POST .../households/reconcile` | `(userId, weddingId)` | `assertWeddingWrite` | planner | n/a (bulk) | n/a |
 | `GET .../households/[id]/export` | `(userId, weddingId, householdId)` | `assertWeddingRead` | observer | `{ id, householdId, weddingId }` | oui |
 
 Note 4b : la dernière ligne est la ROUTE d'export CSV d'un foyer (lecture,
@@ -160,6 +162,49 @@ La suite transversale `tests/households/cross-tenant-household.test.ts`
 (3e) prouve ces invariants sous les 5 configurations de rôle : owner,
 planner, observer, super_admin, manager hors-tenant — chaque test de
 refus vérifie l'état de la base APRÈS le throw (aucune écriture partielle).
+
+### Phase 7.5-5 — Le plan de table opère PAR FOYER (blocs insécables)
+
+Depuis le rétrofit Étape 5, le plan de table ne manipule plus des invités
+individuels mais des FOYERS ENTIERS :
+
+> **Le plan de table opère désormais par foyer. Déplacements individuels
+> interdits dans l'UI pour les membres de foyer ; `PATCH /api/guests` reste
+> accessible aux orphelins** (invités sans foyer — comportement Phase 7
+> conservé pour eux).
+
+- **Déplacement d'un foyer entier** : `POST
+  /api/weddings/[weddingId]/households/[householdId]/move` (wrapper fin sur
+  `moveHouseholdToTable`, 3d) — un seul `updateMany` transactionnel sur
+  `{ householdId, weddingId }` ; `tableNumber: null` libère TOUT le foyer.
+- **Réunification auto (décision D-B)** : au montage du plan de table, si un
+  foyer est DISPERSÉ (≥ 2 valeurs distinctes de `tableNumber` parmi ses
+  membres, `null` comptant comme une valeur — héritage Phase 7), l'UI appelle
+  `POST /api/weddings/[weddingId]/households/reconcile` puis re-fetch, et le
+  toast rend l'opération visible (jamais silencieuse : noms si ≤ 3 foyers,
+  compteur sinon). **Règle A5** : si tous les membres ont des tables
+  distinctes (ex. Jean@1, Marie@2, Paul@3), la table du PRIMARY (Jean@1)
+  gagne — le primary est TOUJOURS la référence de réunification, quelle que
+  soit la fréquence des autres tables ; si le primary est sans table, la
+  table la plus fréquente l'emporte (égalité → plus petit numéro).
+  `reconcileHouseholdTables` skip les foyers cohérents, vides, et ceux dont
+  la table cible n'existe plus (pas de fallback) ; UNE seule transaction
+  contenant N `updateMany`, `console.warn` diagnostique si N > 50 (A6, sans
+  blocage ni chunking).
+- **Surbooking** : toléré côté serveur (décision 3d), alerté côté UI —
+  `AlertDialog` avant validation (Annuler / « Assigner quand même », D-D).
+  Les déclinés sont HORS remplissage (D-C) : la barre et l'alerte comptent
+  uniquement les places non déclinées (`tableOccupancy`,
+  `src/lib/seating-groups.ts`).
+- **Foyers déclinés** (`all_declined`) : GRISÉS dans l'UI, jamais masqués
+  (D-C), hors calcul de remplissage.
+- **Badges RSVP agrégés** : variants `success` / `warning` / `danger` /
+  `outline` de `AeBadge` livrés en 4a (A10 — aucun nouveau variant ;
+  contraste ≥ 4,5:1 sur fond #0b0b0d vérifié en 4a).
+- Le helper pur `src/lib/seating-groups.ts` (`groupHouseholdUnits`,
+  `householdTargetTable`, `tableOccupancy`, `willOverbook`) porte la logique
+  d'affichage — alignée sur `reconcileHouseholdTables` pour la règle de cible
+  (A5, algorithme partagé, deux usages).
 
 ### `getHouseholdRsvpStatus(userId, weddingId, householdId)`
 
