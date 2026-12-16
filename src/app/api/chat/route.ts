@@ -15,6 +15,7 @@ import {
   AI_TOOL_NAMES,
   buildSystemPrompt,
   executeAiTool,
+  loadHouseholdContext,
   parseAiDecision,
 } from "@/lib/ai-tools";
 import { assertWeddingWrite } from "@/lib/tenancy";
@@ -64,9 +65,12 @@ const TOOL_STAGE_LABEL: Record<string, string> = {
   updateWeddingTheme: "Application du nouveau thème…",
   updateWeddingText: "Rédaction des textes…",
   createInvitation: "Composition de l'invitation…",
-  addGuestsBulk: "Ajout des invités…",
+  addGuestsBulk: "Ajout des invités / foyers…",
   sendInvitationEmails: "Envoi des emails d'invitation…",
   getWeddingStats: "Calcul des statistiques…",
+  moveHouseholdToTable: "Placement du foyer à table…",
+  reconcileHouseholdTables: "Réunification des foyers…",
+  getHouseholdRsvpStatus: "Lecture du statut du foyer…",
 };
 
 /** Transforme l'origine de la requête en base d'URL absolue (emails). */
@@ -168,8 +172,20 @@ export async function POST(request: Request) {
 
           const zai = await ZAI.create();
 
+          // Phase 7.5-6 : contexte FOYERS + PLAN DE TABLE pour le prompt —
+          // WeddingSnapshot (payload SSE) reste intact, ce contexte est
+          // strictement interne au LLM.
+          const householdContext = await loadHouseholdContext(weddingId);
+
           const decisionMessages = [
-            { role: "system" as const, content: buildSystemPrompt({ before }) },
+            {
+              role: "system" as const,
+              content: buildSystemPrompt({
+                before,
+                households: householdContext.households,
+                tables: householdContext.tables,
+              }),
+            },
             ...priorHistory,
             { role: "user" as const, content: message },
           ];
@@ -194,7 +210,7 @@ export async function POST(request: Request) {
                 {
                   role: "system",
                   content:
-                    "RAPPEL STRICT : la demande du client est une ACTION concrète. Réponds UNIQUEMENT avec le JSON de l'outil approprié (updateWeddingTheme, updateWeddingText, createInvitation, addGuestsBulk, sendInvitationEmails ou getWeddingStats) — jamais \"reply\". Une seule ligne JSON, sans texte autour.",
+                    "RAPPEL STRICT : la demande du client est une ACTION concrète. Réponds UNIQUEMENT avec le JSON de l'outil approprié (updateWeddingTheme, updateWeddingText, createInvitation, addGuestsBulk, moveHouseholdToTable, reconcileHouseholdTables, getHouseholdRsvpStatus, sendInvitationEmails ou getWeddingStats) — jamais \"reply\". Une seule ligne JSON, sans texte autour.",
                 },
               ],
               thinking: { type: "disabled" },
@@ -231,22 +247,28 @@ export async function POST(request: Request) {
               before,
               origin,
             });
-            toolReport = result.report;
+
+            // A3 (Phase 7.5-6) : déstructuration EXPLICITE — seul ce trio
+            // est sérialisé en SSE. Le champ `data` d'AiToolResult (charge
+            // utile structurée) reste STRICTEMENT côté serveur : jamais
+            // exposé au client, jamais doublé dans le flux.
+            const { ok: toolOk, report: toolReportText, summary: toolSummary } = result;
+            toolReport = toolReportText;
 
             const toolMessage = await db.aiMessage.create({
               data: {
                 weddingId,
                 role: "tool",
-                content: result.report,
+                content: toolReportText,
                 toolName: decisionTool,
               },
             });
 
             send("tool", {
               tool: decisionTool,
-              summary: result.summary ?? null,
-              report: result.report,
-              ok: result.ok,
+              summary: toolSummary ?? null,
+              report: toolReportText,
+              ok: toolOk,
             });
             send("message", toAiMessageDTO(toolMessage));
           }
@@ -254,6 +276,19 @@ export async function POST(request: Request) {
           /* ----- 3c. Rédaction finale STREAMÉE (tokens réels) --------- */
 
           send("stage", { key: "redaction", label: "L'IA rédige…" });
+
+          /**
+           * 7.5-6 / Test 5 — garde déterministe anti-suppression : AUCUN
+           * outil de suppression n'existe (deleteHousehold non exposé) et
+           * aucune exécution n'a eu lieu. Si la demande ressemble à une
+           * suppression, la passe de rédaction reçoit un rappel ABSOLU —
+           * le LLM ne peut plus affirmer une suppression fingée même s'il
+           * ignore la règle 8 du prompt système. (La sécurité des données
+           * est de toute façon garantie côté serveur par executeAiTool.)
+           */
+          const deletionGuard = /supprim|effac|retir\w*\s+d[ée]finitif/i.test(message)
+            ? "\n\nRAPPEL ABSOLU : aucune suppression n'a été exécutée et AUCUN outil de suppression n'existe sur cette plateforme. N'affirme JAMAIS qu'un foyer ou un invité a été supprimé — indique clairement que les suppressions se font manuellement depuis le tableau de bord."
+            : "";
 
           const finalMessages = toolReport
             ? [
@@ -271,7 +306,8 @@ export async function POST(request: Request) {
                 {
                   role: "system" as const,
                   content:
-                    "Tu es l'agent IA d'AE Weddings, wedding-planner haut de gamme. Réponds en français, 2 à 5 phrases maximum, ton élégant et chaleureux, sans JSON ni jargon technique.",
+                    "Tu es l'agent IA d'AE Weddings, wedding-planner haut de gamme. Réponds en français, 2 à 5 phrases maximum, ton élégant et chaleureux, sans JSON ni jargon technique." +
+                    deletionGuard,
                 },
                 ...priorHistory,
                 {

@@ -226,3 +226,58 @@ Résumé RSVP agrégé d'un foyer. Ordre d'exécution strict :
 
 Toute nouvelle action Household DOIT reproduire cet ordre :
 `assert → lookup filtré par tenant → calcul/écriture`.
+
+## Agent IA — Outils Phase 7.5 (`src/lib/ai-tools.ts`)
+
+Phase 7.5-6 adapte l'agent IA à la notion de foyer. Les outils sont des
+**wrappers fins** sur les Server Actions de `@/lib/households` (aucune
+logique dupliquée) ; `executeAiTool` rejette tout nom hors `AI_TOOL_NAMES`
+et convertit les `ApiError` (400/403/404/409) en **rapports lisibles** que
+le LLM peut auto-corriger — aucune exception ne remonte au flux SSE.
+
+| Tool | Args | Server Action appelée | Comportement en cas d'erreur |
+|---|---|---|---|
+| `addGuestsBulk` | `{ guests: [ {name, email?} \| {householdName, members:[{name, email?, isChild?, age?}]} ] }` (≤ 50 membres/appel) | `createHouseholdWithGuests` (nouveau foyer) ou `addGuestToHousehold` (merge) | Zod invalide → `ok:false` avec format attendu ; cross-tenant → 403 catchée ; > 1 foyer homonyme → `ApiError(400)` « Plusieurs foyers correspondent à 'X'. Précisez par ID : […] » |
+| `moveHouseholdToTable` | `{ householdId?, householdName?, tableNumber: number\|null }` | `moveHouseholdToTable` (3d) | 400 « Table X introuvable » → + « Tables disponibles : […] » ; 404 → + « Foyers disponibles : […] » ; ambiguïté nom → `ApiError(409)` avec IDs |
+| `reconcileHouseholdTables` | `{}` | `reconcileHouseholdTables` (5) | 0 foyer dispersé → `ok:true` « Aucun foyer dispersé » ; erreurs de garde → rapport lisible |
+| `getHouseholdRsvpStatus` | `{ householdId?, householdName? }` | `getHouseholdRsvpStatus` (3c) | 404 uniforme → + « Foyers disponibles : […] » |
+| `getWeddingStats` (enrichi) | `{}` | — (lecture directe) | rapport étendu : foyers par statut (`computeHouseholdRsvpStatus` réutilisée), enfants, choix de repas |
+
+**Résolution de foyer** : par `householdId` (prioritaire) OU `householdName`
+(trim + insensible à la casse, comparaison **JS** — SQLite ne supporte pas
+`mode: "insensitive"` de Prisma, comportement identique PostgreSQL). Plus
+d'un foyer homonyme → `ApiError(409)` avec la liste des IDs (décision A1) :
+l'IA réessaie avec l'ID fourni par le contexte du prompt.
+
+**`deleteHousehold` n'est PAS exposé à l'IA** (décision de sécurité 7.5-6) :
+aucun tool de suppression n'existe ; `executeAiTool` répond « Outil inconnu »
+avec la liste des outils disponibles, et le prompt système contient la règle
+« les suppressions se font manuellement depuis le tableau de bord ».
+
+**`addGuestsBulk` est rétrocompatible** : le format plat Phase 6
+`[{ name, email }]` crée toujours des invités individuels (orphelins) ; le
+format foyer `[{ householdName, members }]` crée/enrichit des foyers ; les
+deux formats sont mélangeables dans le même appel. `isPrimary` fourni par le
+modèle est accepté puis ignoré (invariant 3b : le premier membre devient le
+contact du foyer). Retour structuré dans `AiToolResult.data` :
+`{ createdHouseholds, mergedIntoExisting, orphans, createdGuests }`.
+
+**Surbooking (décision A4)** : le tool IA `moveHouseholdToTable` ne bloque
+pas sur surbooking (décision 3d, Server Action assigne quand même). La
+confirmation est une règle de prompt (LLM discretion) : le contexte injecté
+au prompt inclut `plan_de_table` (couverts placés vs capacité de
+`WeddingTable.capacity`) et la règle 9 demande de confirmer avant tout
+déplacement créant un dépassement. Si un abus est observé en production,
+envisager un arg `confirmOverbook?: boolean` en Phase 10 (hardening).
+
+**Champ `data` (A3)** : `AiToolResult.data?: Record<string, unknown>` porte
+la charge utile structurée (assertions de tests, diagnostics). La route
+`/api/chat` déstructure explicitement `{ ok, report, summary }` avant
+l'émission SSE — `data` reste STRICTEMENT côté serveur (jamais sérialisé au
+client, jamais doublé dans le flux).
+
+**Tests** (`tests/ai-tools/`) : les outils sont testés DIRECTEMENT via
+`executeAiTool` (fixtures tenancy réelles, Prisma SQLite) — aucun appel LLM
+ni mock de session (décision D-E). Le contrat du prompt est verrouillé par
+`tests/ai-tools/prompt.test.ts` (keywords présents, `deleteHousehold`
+absent).
